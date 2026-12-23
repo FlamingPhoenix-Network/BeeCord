@@ -59,6 +59,15 @@ async function patchWithCsrf(agent, path, body, status = 200) {
     .expect(status);
 }
 
+async function putWithCsrf(agent, path, body, status = 200) {
+  const csrfToken = await getCsrf(agent);
+  return agent
+    .put(path)
+    .set("X-CSRF-Token", csrfToken)
+    .send(body)
+    .expect(status);
+}
+
 async function deleteWithCsrf(agent, path, status = 200) {
   const csrfToken = await getCsrf(agent);
   return agent
@@ -289,22 +298,56 @@ test("login verifies the password and server identity is authoritative for messa
   await secondAgent.get(`/api/servers/${serverId}/channels`).expect(403);
   await postWithCsrf(secondAgent, `/api/invites/${invite.body.code}/join`, {});
   await secondAgent.get(`/api/servers/${serverId}/channels`).expect(200);
-  const category = await postWithCsrf(secondAgent, `/api/servers/${serverId}/categories`, {
+  await postWithCsrf(secondAgent, `/api/servers/${serverId}/categories`, {
+    name: "Hangout",
+  }, 403);
+  const category = await postWithCsrf(firstAgent, `/api/servers/${serverId}/categories`, {
     name: "Hangout",
   }, 201);
-  const voiceChannel = await postWithCsrf(secondAgent, `/api/servers/${serverId}/channels`, {
+  const voiceChannel = await postWithCsrf(firstAgent, `/api/servers/${serverId}/channels`, {
     name: "voice-lounge",
     type: "voice",
     categoryId: category.body.id,
   }, 201);
-  await patchWithCsrf(secondAgent, `/api/servers/${serverId}/channels/${voiceChannel.body.id}`, {
+  await patchWithCsrf(firstAgent, `/api/servers/${serverId}/channels/${voiceChannel.body.id}`, {
     name: "voice-chat",
     categoryId: category.body.id,
+  });
+  const roleList = await firstAgent.get(`/api/servers/${serverId}/roles`).expect(200);
+  const memberRole = roleList.body.roles.find((role) => role.baseRole === "member");
+  assert(memberRole);
+  assert.equal(roleList.body.permissions.manageRoles, true);
+  assert.equal(roleList.body.roles.find((role) => role.baseRole === "member").permissions.includes("manage_channels"), false);
+  const channelManager = await postWithCsrf(firstAgent, `/api/servers/${serverId}/roles`, {
+    name: "Channel Manager",
+    color: "#22c55e",
+    permissions: ["manage_channels"],
+  }, 201);
+  await postWithCsrf(firstAgent, `/api/servers/${serverId}/members/${secondAccount.user.id}/roles/${channelManager.body.id}`, {});
+  const memberCategory = await postWithCsrf(secondAgent, `/api/servers/${serverId}/categories`, {
+    name: "Member managed",
+  }, 201);
+  const roleManagedChannels = await secondAgent.get(`/api/servers/${serverId}/channels`).expect(200);
+  assert(roleManagedChannels.body.every((channel) => channel.permissions.manageChannels));
+  await putWithCsrf(firstAgent, `/api/servers/${serverId}/permission-overrides`, {
+    scopeType: "channel",
+    scopeId: roleManagedChannels.body.find((channel) => channel.name === "general").id,
+    roleId: memberRole.id,
+    allowPermissions: ["manage_roles"],
+    denyPermissions: [],
+  }, 400);
+  await putWithCsrf(firstAgent, `/api/servers/${serverId}/permission-overrides`, {
+    scopeType: "channel",
+    scopeId: roleManagedChannels.body.find((channel) => channel.name === "general").id,
+    roleId: memberRole.id,
+    allowPermissions: [],
+    denyPermissions: ["send_messages"],
   });
   const categorizedChannels = await firstAgent.get(`/api/servers/${serverId}/channels`).expect(200);
   assert(categorizedChannels.body.some((channel) => (
     channel.id === voiceChannel.body.id && channel.name === "voice-chat" && channel.categoryId === category.body.id
   )));
+  assert.equal(memberCategory.body.name, "Member managed");
   await firstAgent.get(`/api/channels/${voiceChannel.body.id}/messages`).expect(400);
 
   const firstSocket = await connectAuthenticatedSocket(firstAccount.cookie);
@@ -330,6 +373,11 @@ test("login verifies the password and server identity is authoritative for messa
 
     assert.deepEqual(await emitAck(firstSocket, "join_channel", channelId), { ok: true });
     assert.deepEqual(await emitAck(secondSocket, "join_channel", channelId), { ok: true });
+    const deniedMessage = await emitAck(secondSocket, "send_message", {
+      channelId,
+      content: "This role is explicitly denied here",
+    });
+    assert.equal(deniedMessage.error, "Insufficient server permissions");
     const sent = await emitAck(firstSocket, "send_message", {
       channelId,
       userId: secondAccount.user.id,

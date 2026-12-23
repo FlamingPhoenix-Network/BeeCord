@@ -11,6 +11,8 @@ export default function MemberList() {
     updateMemberRole,
     getServerBans,
     unbanMember,
+    getServerRoles,
+    setMemberCustomRole,
     setProfileUserId,
     memberPanelOpen,
     setMemberPanelOpen,
@@ -23,33 +25,51 @@ export default function MemberList() {
   const [bans, setBans] = useState([]);
   const [showBans, setShowBans] = useState(false);
   const [profilePopover, setProfilePopover] = useState(null);
+  const [customRoles, setCustomRoles] = useState([]);
 
   const inDM = location.pathname.startsWith("/dm/");
   const serverId = location.pathname.match(/^\/servers\/([^/]+)/)?.[1];
   const server = servers.find((item) => item.id === serverId);
-  const canModerate = ["owner", "admin", "moderator"].includes(server?.currentRole);
-  const canManageRoles = ["owner", "admin"].includes(server?.currentRole);
+  const canModerate = Boolean(server?.permissions?.manageMembers);
+  const canManageRoles = Boolean(server?.permissions?.manageRoles);
 
   useEffect(() => {
     if (!serverId) return;
     let active = true;
-    get(`/servers/${serverId}/members`)
-      .then((list) => {
-        if (active) setMembers(list);
-      })
-      .catch((requestError) => {
+    setError("");
+    const loadMembers = async () => {
+      try {
+        const [list, roleData] = await Promise.all([
+          get(`/servers/${serverId}/members`),
+          getServerRoles(serverId),
+        ]);
+        if (!active) return;
+        setMembers(list);
+        setCustomRoles(roleData.roles.filter((role) => !role.baseRole));
+      } catch (requestError) {
         if (active) setError(requestError.message);
-      });
+      }
+    };
+    loadMembers();
+    const refreshRoles = ({ serverId: changedServerId }) => {
+      if (changedServerId !== serverId) return;
+      loadMembers();
+    };
+    socket.on("server_member_roles_updated", refreshRoles);
+    socket.on("server_permissions_updated", refreshRoles);
     return () => {
       active = false;
+      socket.off("server_member_roles_updated", refreshRoles);
+      socket.off("server_permissions_updated", refreshRoles);
     };
-  }, [serverId]);
+  }, [serverId, socket]);
 
   useEffect(() => {
     setMembers([]);
     setBans([]);
     setShowBans(false);
     setProfilePopover(null);
+    setCustomRoles([]);
     if (!serverId) setMemberPanelOpen(false);
   }, [serverId, setMemberPanelOpen]);
 
@@ -115,6 +135,33 @@ export default function MemberList() {
     }
   }
 
+  async function changeCustomRole(memberId, roleId, assigned) {
+    setBusyUserId(memberId);
+    setError("");
+    try {
+      await setMemberCustomRole(serverId, memberId, roleId, assigned);
+      const role = customRoles.find((item) => item.id === roleId);
+      const updateMemberRoles = (member) => {
+        if (member.id !== memberId) return member;
+        const currentRoles = member.customRoles || [];
+        return {
+          ...member,
+          customRoles: assigned
+            ? [...currentRoles.filter((item) => item.id !== roleId), role]
+            : currentRoles.filter((item) => item.id !== roleId),
+        };
+      };
+      setMembers((previous) => previous.map(updateMemberRoles));
+      setProfilePopover((previous) => previous?.member.id === memberId
+        ? { ...previous, member: updateMemberRoles(previous.member) }
+        : previous);
+    } catch (requestError) {
+      setError(requestError.message);
+    } finally {
+      setBusyUserId("");
+    }
+  }
+
   async function toggleBans() {
     setError("");
     if (showBans) {
@@ -157,33 +204,32 @@ export default function MemberList() {
         <button
           type="button"
           aria-label="Close member list"
-          className="fixed inset-0 z-30 bg-black/60 xl:hidden"
+          className="fixed inset-0 z-30 bg-black/65 backdrop-blur-[2px] xl:hidden"
           onClick={() => setMemberPanelOpen(false)}
         />
       )}
       <aside className={`${
         memberPanelOpen
-          ? "fixed inset-y-0 right-0 z-40 flex w-72 flex-shrink-0 flex-col border-l border-slate-800/80 bg-discord-sidebar shadow-2xl xl:static xl:z-auto xl:shadow-none"
-          : "hidden w-72 flex-shrink-0 flex-col border-l border-slate-800/80 bg-discord-sidebar xl:flex"
+          ? "fixed inset-y-0 right-0 z-40 flex w-72 flex-shrink-0 flex-col border-l border-slate-800/80 bg-[#171a21] shadow-2xl xl:static xl:z-auto xl:w-60 xl:shadow-none"
+          : "hidden w-60 flex-shrink-0 flex-col border-l border-slate-800/80 bg-[#171a21] xl:flex"
       }`}>
-      <div className="flex items-center justify-between border-b border-slate-800 px-4 py-3">
+      <div className="flex items-center justify-between border-b border-slate-800/80 px-4 py-4">
         <div>
-          <div className="text-sm font-semibold">{server.name}</div>
-          <div className="text-xs text-slate-400">{members.length} members</div>
+          <div className="text-[10px] font-bold uppercase tracking-[.16em] text-slate-500">Members</div>
+          <div className="mt-1 text-xs text-slate-300">{members.length} in {server.name}</div>
         </div>
         <button type="button" className="rounded-lg px-2 py-1 text-slate-400 hover:bg-slate-800 hover:text-white xl:hidden" onClick={() => setMemberPanelOpen(false)}>×</button>
       </div>
-      <div className="flex-1 overflow-y-auto px-3 py-2">
-        <div className="mb-2 text-[10px] text-slate-500 uppercase tracking-wider font-semibold">Members</div>
+      <div className="flex-1 overflow-y-auto px-3 py-4">
         {error && <p role="alert" className="mb-2 text-xs text-red-300">{error}</p>}
         <div className="space-y-1">
           {members.map((member) => (
-            <div key={member.id} className="flex items-center gap-2 rounded-lg px-2 py-2 hover:bg-slate-800/50">
+            <div key={member.id} className="flex items-center gap-2 rounded-xl px-2 py-2 hover:bg-slate-800/60">
               <button
-                className="flex min-w-0 flex-1 items-center gap-2 truncate text-left text-sm text-slate-200 hover:text-amber-200"
+                className="flex min-w-0 flex-1 items-center gap-2.5 truncate text-left text-[13px] text-slate-300 hover:text-white"
                 onClick={(event) => openMemberPopover(member, event)}
               >
-                <span className="relative flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-full bg-slate-700 text-xs font-semibold text-slate-200">
+                <span className="relative flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full bg-slate-700 text-xs font-semibold text-slate-200 ring-1 ring-slate-600/70">
                   {member.avatarUrl && <img src={member.avatarUrl} alt="" className="absolute inset-0 h-full w-full object-cover" />}
                   {member.displayName?.charAt(0).toUpperCase() || member.username.charAt(0).toUpperCase()}
                   <span className={`absolute bottom-0 right-0 h-2.5 w-2.5 rounded-full border-2 border-discord-sidebar ${member.status === "online" ? "bg-emerald-400" : "bg-slate-500"}`} />
@@ -279,9 +325,30 @@ export default function MemberList() {
                     disabled={busyUserId === profilePopover.member.id}
                     onChange={(event) => changeRole(profilePopover.member.id, event.target.value)}
                   >
-                    {["member", "moderator", "admin"].map((role) => <option key={role} value={role}>{role}</option>)}
+                    {["member", "moderator", ...(server.currentRole === "owner" ? ["admin"] : [])]
+                      .map((role) => <option key={role} value={role}>{role}</option>)}
                   </select>
                 </label>
+              )}
+              {canManageRoles && profilePopover.member.id !== user.id && customRoles.length > 0 && (
+                <fieldset className="mt-3">
+                  <legend className="text-xs font-medium text-slate-400">Custom roles</legend>
+                  <div className="mt-1 space-y-1 rounded-xl bg-slate-800/70 p-2">
+                    {customRoles.map((role) => (
+                      <label key={role.id} className="flex items-center gap-2 rounded-lg px-2 py-1.5 text-xs text-slate-300 hover:bg-slate-700/70">
+                        <input
+                          type="checkbox"
+                          className="accent-amber-400"
+                          checked={(profilePopover.member.customRoles || []).some((item) => item.id === role.id)}
+                          disabled={busyUserId === profilePopover.member.id}
+                          onChange={(event) => changeCustomRole(profilePopover.member.id, role.id, event.target.checked)}
+                        />
+                        <span className="h-2 w-2 rounded-full" style={{ backgroundColor: role.color }} />
+                        <span className="truncate">{role.name}</span>
+                      </label>
+                    ))}
+                  </div>
+                </fieldset>
               )}
               {canModerate && profilePopover.member.role !== "owner" && profilePopover.member.id !== user.id && (
                 <div className="mt-3 flex gap-2">
@@ -289,6 +356,7 @@ export default function MemberList() {
                   <button type="button" className="btn-danger flex-1 text-xs" disabled={busyUserId === profilePopover.member.id} onClick={() => moderate(profilePopover.member.id, true)}>Ban</button>
                 </div>
               )}
+              {error && <p role="alert" className="mt-3 rounded-lg bg-red-950/50 p-2 text-xs text-red-200">{error}</p>}
             </div>
           </section>
         </>

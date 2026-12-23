@@ -2,7 +2,7 @@ import { useApp } from "../context/AppContext";
 import { useSocket } from "../context/SocketContext";
 import { useEffect, useRef, useState } from "../router";
 
-export default function VoiceChannel({ channel, onOpenChannels, onOpenMembers }) {
+export default function VoiceChannel({ channel, canConnect = false, onOpenChannels, onOpenMembers }) {
   const { user, setProfileUserId } = useApp();
   const socket = useSocket();
   const [joined, setJoined] = useState(false);
@@ -233,8 +233,8 @@ export default function VoiceChannel({ channel, onOpenChannels, onOpenMembers })
   }
 
   return (
-    <main className="flex min-h-0 min-w-0 flex-1 flex-col bg-discord-bg">
-      <header className="flex items-center gap-3 border-b border-slate-800/80 bg-slate-900/70 px-4 py-3">
+    <main className="flex min-h-0 min-w-0 flex-1 flex-col bg-[#202329]">
+      <header className="flex h-16 shrink-0 items-center gap-3 border-b border-slate-800/80 bg-[#191c23] px-4 sm:px-6">
         <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-400/10 text-xl text-emerald-300">◖</div>
         <div className="min-w-0 flex-1">
           <h1 className="truncate font-semibold text-white">{channel.name}</h1>
@@ -243,12 +243,12 @@ export default function VoiceChannel({ channel, onOpenChannels, onOpenMembers })
         <span className="rounded-full bg-slate-800 px-3 py-1 text-xs text-slate-400">
           {joined ? "Connected" : "Voice"}
         </span>
-        <div className="flex gap-2 md:hidden">
-          <button type="button" className="rounded-lg px-2 py-1 text-xs text-slate-300 hover:bg-slate-800" onClick={onOpenChannels}>Channels</button>
-          <button type="button" className="rounded-lg px-2 py-1 text-xs text-slate-300 hover:bg-slate-800" onClick={onOpenMembers}>Members</button>
+        <div className="ml-auto flex gap-2">
+          <button type="button" className="rounded-lg px-2 py-1 text-xs text-slate-300 hover:bg-slate-800 md:hidden" onClick={onOpenChannels}>Channels</button>
+          <button type="button" className="rounded-lg px-2 py-1 text-xs text-slate-300 hover:bg-slate-800 xl:hidden" onClick={onOpenMembers}>Members</button>
         </div>
       </header>
-      <div className="flex flex-1 flex-col items-center justify-center gap-6 overflow-y-auto p-6">
+      <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-6 overflow-y-auto p-5 sm:p-8">
         <div className="text-center">
           <h2 className="text-xl font-semibold text-white">Voice room</h2>
           <p className="mt-1 text-sm text-slate-400">
@@ -256,13 +256,13 @@ export default function VoiceChannel({ channel, onOpenChannels, onOpenMembers })
           </p>
         </div>
         {error && <p role="alert" className="max-w-lg rounded-xl border border-red-500/20 bg-red-950/50 px-4 py-3 text-center text-sm text-red-200">{error}</p>}
-        <div className="grid w-full max-w-2xl grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4">
+        <div className="grid w-full max-w-3xl grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4">
           {participants.map((participant) => (
             <button
               key={participant.id}
               type="button"
               onClick={() => setProfileUserId(participant.id)}
-              className="flex flex-col items-center gap-2 rounded-2xl border border-slate-700/70 bg-slate-900/80 p-4 text-center transition-colors hover:border-amber-400/50 hover:bg-slate-800"
+              className="flex flex-col items-center gap-2 rounded-2xl border border-slate-700/70 bg-[#191c23] p-5 text-center transition-colors hover:border-amber-400/50 hover:bg-slate-800"
             >
               <span className="relative flex h-14 w-14 items-center justify-center overflow-hidden rounded-full bg-amber-500 text-lg font-bold text-slate-950">
                 {participant.avatarUrl && <img src={participant.avatarUrl} alt="" className="absolute inset-0 h-full w-full object-cover" />}
@@ -281,7 +281,9 @@ export default function VoiceChannel({ channel, onOpenChannels, onOpenMembers })
           )}
         </div>
         <div className="flex items-center gap-3">
-          {!joined ? (
+          {!canConnect ? (
+            <p className="text-sm text-slate-500">You do not have permission to join this voice channel.</p>
+          ) : !joined ? (
             <button type="button" className="btn-primary min-w-32" disabled={joining} onClick={joinVoice}>
               {joining ? "Connecting…" : "Join voice"}
             </button>

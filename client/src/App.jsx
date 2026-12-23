@@ -43,17 +43,19 @@ export default function App() {
       <ServerList servers={servers} onCreate={() => setCreateServerOpen(true)} />
       <div className="relative flex min-w-0 flex-1 flex-col overflow-hidden">
         {dataError && <div role="alert" className="border-b border-red-400/20 bg-red-950/70 px-4 py-2 text-sm text-red-200">{dataError}</div>}
-        {location.pathname === "/admin" ? (
-          <AdminPanel />
-        ) : location.pathname.startsWith("/dm/") ? (
-          <DMList />
-        ) : (
-          <>
-            <ChannelList />
-            <ChatArea />
-            <MemberList />
-          </>
-        )}
+        <div className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
+          {location.pathname === "/admin" ? (
+            <AdminPanel />
+          ) : location.pathname.startsWith("/dm/") ? (
+            <DMList />
+          ) : (
+            <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
+              <ChannelList />
+              <ChatArea />
+              <MemberList />
+            </div>
+          )}
+        </div>
       </div>
       <CreateServerModal
         open={createServerOpen}

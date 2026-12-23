@@ -3,6 +3,7 @@ import { useSocket } from "../context/SocketContext";
 import { useLocation, useEffect, useState } from "../router";
 import { get } from "../api";
 import ChannelManagementModal from "./ChannelManagementModal";
+import ServerSettingsModal from "./ServerSettingsModal";
 
 export default function ChannelList() {
   const {
@@ -16,6 +17,7 @@ export default function ChannelList() {
     createInvite,
     channelPanelOpen,
     setChannelPanelOpen,
+    refreshData,
   } = useApp();
   const socket = useSocket();
   const location = useLocation();
@@ -25,6 +27,7 @@ export default function ChannelList() {
   const [channelsLoading, setChannelsLoading] = useState(false);
   const [collapsed, setCollapsed] = useState({});
   const [modal, setModal] = useState(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
 
   const inDM = location.pathname.startsWith("/dm/");
   const sid = location.pathname.match(/^\/servers\/([^/]+)/)?.[1];
@@ -67,11 +70,18 @@ export default function ChannelList() {
     const structureUpdated = ({ serverId }) => {
       if (serverId === sid) loadStructure();
     };
+    const permissionsUpdated = ({ serverId }) => {
+      if (serverId !== sid) return;
+      loadStructure();
+      refreshData().catch((error) => setChannelError(error.message));
+    };
     loadStructure(true);
     socket.on("server_structure_updated", structureUpdated);
+    socket.on("server_permissions_updated", permissionsUpdated);
     return () => {
       active = false;
       socket.off("server_structure_updated", structureUpdated);
+      socket.off("server_permissions_updated", permissionsUpdated);
     };
   }, [sid, setChannels, setCategories, setSelectedChannelId, socket]);
 
@@ -117,23 +127,23 @@ export default function ChannelList() {
       {!inDM && channelPanelOpen && (
         <button
           aria-label="Close channel list"
-          className="absolute inset-0 z-30 bg-black/60 md:hidden"
+          className="absolute inset-0 z-30 bg-black/65 backdrop-blur-[2px] md:hidden"
           onClick={() => setChannelPanelOpen(false)}
         />
       )}
       <aside className={`${
         inDM ? "hidden" : channelPanelOpen
-          ? "absolute inset-y-0 left-0 z-40 flex w-64 flex-shrink-0 flex-col border-r border-slate-800/80 bg-discord-sidebar shadow-2xl md:relative md:inset-auto md:z-auto md:w-60 md:shadow-none"
-          : "hidden w-60 flex-shrink-0 flex-col border-r border-slate-800/80 bg-discord-sidebar md:flex"
+          ? "absolute inset-y-0 left-0 z-40 flex w-72 flex-shrink-0 flex-col border-r border-slate-800/80 bg-[#171a21] shadow-2xl md:relative md:inset-auto md:z-auto md:w-64 md:shadow-none"
+          : "hidden w-64 flex-shrink-0 flex-col border-r border-slate-800/80 bg-[#171a21] md:flex"
       }`}>
-        <div className="border-b border-slate-800/80 px-4 py-3 shadow-sm">
+        <div className="border-b border-slate-800/80 px-4 py-4">
           <div className="flex items-center gap-2">
-            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-amber-400/10 text-sm font-bold text-amber-300">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-amber-300/20 to-amber-600/10 text-sm font-bold text-amber-200 ring-1 ring-amber-300/15">
               {server?.name?.charAt(0).toUpperCase() || "#"}
             </div>
             <div className="min-w-0 flex-1">
-              <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-500">Server</p>
-              <h2 className="truncate text-sm font-semibold text-slate-100">{server?.name || "Loading server…"}</h2>
+              <p className="text-[9px] font-bold uppercase tracking-[0.18em] text-slate-500">Your server</p>
+              <h2 className="mt-0.5 truncate text-[15px] font-bold text-slate-100">{server?.name || "Loading server…"}</h2>
             </div>
             <button
               type="button"
@@ -142,24 +152,37 @@ export default function ChannelList() {
               onClick={() => setChannelPanelOpen(false)}
             >×</button>
           </div>
-          <div className="mt-3 flex gap-2">
-            <button
-              type="button"
-              onClick={() => setModal({ kind: "channel", categoryId: "" })}
-              className="flex-1 rounded-lg bg-slate-800/80 px-2 py-1.5 text-xs font-medium text-slate-300 transition-colors hover:bg-slate-700 hover:text-white"
-            >+ Channel</button>
-            <button
-              type="button"
-              onClick={() => setModal({ kind: "category" })}
-              className="flex-1 rounded-lg bg-slate-800/80 px-2 py-1.5 text-xs font-medium text-slate-300 transition-colors hover:bg-slate-700 hover:text-white"
-            >+ Category</button>
-            {["owner", "admin", "moderator"].includes(server?.currentRole) && (
+          <div className="mt-4 flex gap-2">
+            {server?.permissions?.manageChannels && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setModal({ kind: "channel", categoryId: "" })}
+                  className="flex-1 rounded-lg border border-slate-700/80 bg-slate-800/70 px-2.5 py-2 text-xs font-semibold text-slate-300 transition-colors hover:border-slate-600 hover:bg-slate-700 hover:text-white"
+                >+ Channel</button>
+                <button
+                  type="button"
+                  onClick={() => setModal({ kind: "category" })}
+                  className="flex-1 rounded-lg border border-slate-700/80 bg-slate-800/70 px-2.5 py-2 text-xs font-semibold text-slate-300 transition-colors hover:border-slate-600 hover:bg-slate-700 hover:text-white"
+                >+ Category</button>
+              </>
+            )}
+            {server?.permissions?.manageInvites && (
               <button
                 type="button"
                 onClick={handleCreateInvite}
-                className="rounded-lg bg-slate-800/80 px-2 py-1.5 text-xs font-medium text-slate-300 transition-colors hover:bg-slate-700 hover:text-white"
+                className="rounded-lg border border-slate-700/80 bg-slate-800/70 px-2.5 py-2 text-xs font-semibold text-slate-300 transition-colors hover:border-slate-600 hover:bg-slate-700 hover:text-white"
                 title="Create invite"
               >Invite</button>
+            )}
+            {server?.permissions?.manageRoles && (
+              <button
+                type="button"
+                aria-label="Open role and permission settings"
+                title="Roles & permissions"
+                onClick={() => setSettingsOpen(true)}
+                className="rounded-lg border border-slate-700/80 bg-slate-800/70 px-2.5 py-2 text-xs font-semibold text-slate-300 transition-colors hover:border-slate-600 hover:bg-slate-700 hover:text-white"
+              >⚙</button>
             )}
           </div>
         </div>
@@ -171,14 +194,14 @@ export default function ChannelList() {
         )}
         {channelError && <p role="alert" className="px-3 py-2 text-xs text-red-300">{channelError}</p>}
 
-        <div className="flex-1 space-y-2 overflow-y-auto px-2 py-3">
+        <div className="flex-1 space-y-3 overflow-y-auto px-3 py-4">
           {channelsLoading && <p className="px-3 py-3 text-xs text-slate-500">Loading channels…</p>}
           {channelGroups.map((group) => (
             <section key={group.id || "uncategorized"}>
               <div className="group flex items-center gap-1 px-1">
                 <button
                   type="button"
-                  className="flex min-w-0 flex-1 items-center gap-1 rounded px-1 py-1 text-left text-[11px] font-bold uppercase tracking-wide text-slate-400 hover:text-slate-200"
+                  className="flex min-w-0 flex-1 items-center gap-1.5 rounded px-1 py-1.5 text-left text-[10px] font-bold uppercase tracking-[.12em] text-slate-500 hover:text-slate-200"
                   aria-expanded={!collapsed[group.id || "uncategorized"]}
                   onClick={() => setCollapsed((previous) => ({
                     ...previous,
@@ -188,7 +211,7 @@ export default function ChannelList() {
                   <span className="w-3 text-[10px]">{collapsed[group.id || "uncategorized"] ? "›" : "⌄"}</span>
                   <span className="truncate">{group.name}</span>
                 </button>
-                {group.id && (
+                {group.id && group.permissions?.manageChannels && (
                   <button
                     type="button"
                     className="rounded px-1.5 py-0.5 text-slate-500 hover:bg-slate-700 hover:text-white"
@@ -197,7 +220,7 @@ export default function ChannelList() {
                     onClick={() => setModal({ kind: "channel", categoryId: group.id })}
                   >+</button>
                 )}
-                {group.id && (
+                {group.id && group.permissions?.manageChannels && (
                   <button
                     type="button"
                     className="rounded px-1.5 py-0.5 text-slate-500 hover:bg-slate-700 hover:text-white"
@@ -215,7 +238,7 @@ export default function ChannelList() {
                       <div
                         key={channel.id}
                         className={`group flex items-center rounded-md ${
-                          active ? "bg-slate-700/80 text-white" : "text-slate-400 hover:bg-slate-800/80 hover:text-slate-100"
+                          active ? "bg-slate-700/70 text-white shadow-sm" : "text-slate-400 hover:bg-slate-800/80 hover:text-slate-100"
                         }`}
                       >
                         <button
@@ -225,20 +248,20 @@ export default function ChannelList() {
                             setChannelPanelOpen(false);
                           }}
                           aria-current={active ? "page" : undefined}
-                          className="flex min-w-0 flex-1 items-center gap-2 px-2 py-1.5 text-left text-sm"
+                          className="flex min-w-0 flex-1 items-center gap-2.5 px-2 py-2 text-left text-[13px]"
                         >
                           <span className={`w-4 shrink-0 text-center text-base leading-none ${active ? "text-slate-200" : "text-slate-500"}`}>
                             {channel.type === "voice" ? "◖" : "#"}
                           </span>
                           <span className="truncate">{channel.name}</span>
                         </button>
-                        <button
+                        {channel.permissions?.manageChannels && <button
                           type="button"
                           className="mr-1 rounded p-1 text-slate-500 opacity-0 transition-opacity hover:bg-slate-600 hover:text-white focus:opacity-100 group-hover:opacity-100"
                           aria-label={`Edit ${channel.name}`}
                           title={`Edit ${channel.name}`}
                           onClick={() => setModal({ kind: "channel", entity: channel })}
-                        >···</button>
+                        >···</button>}
                       </div>
                     );
                   })}
@@ -260,6 +283,12 @@ export default function ChannelList() {
           categories={categories}
           details={modal}
           onClose={() => setModal(null)}
+        />
+      )}
+      {settingsOpen && (
+        <ServerSettingsModal
+          serverId={sid}
+          onClose={() => setSettingsOpen(false)}
         />
       )}
     </>

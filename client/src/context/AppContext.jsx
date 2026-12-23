@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useState } from "react";
-import { ApiError, del, get, patch, post } from "../api";
+import { ApiError, del, get, patch, post, put } from "../api";
 
 const AppContext = createContext(null);
 
@@ -223,6 +223,42 @@ export function AppProvider({ children }) {
     return patch(`/servers/${serverId}/members/${userId}/role`, { role });
   }
 
+  async function getServerRoles(serverId) {
+    return get(`/servers/${serverId}/roles`);
+  }
+
+  async function createServerRole(serverId, role) {
+    const created = await post(`/servers/${serverId}/roles`, role);
+    await refreshData();
+    return created;
+  }
+
+  async function updateServerRole(serverId, roleId, role) {
+    const updated = await patch(`/servers/${serverId}/roles/${roleId}`, role);
+    await refreshData();
+    return updated;
+  }
+
+  async function deleteServerRole(serverId, roleId) {
+    await del(`/servers/${serverId}/roles/${roleId}`);
+    await refreshData();
+  }
+
+  async function setMemberCustomRole(serverId, userId, roleId, assigned) {
+    const path = `/servers/${serverId}/members/${userId}/roles/${roleId}`;
+    if (assigned) await post(path, {});
+    else await del(path);
+  }
+
+  async function getPermissionOverrides(serverId, scopeType, scopeId) {
+    const query = new URLSearchParams({ scopeType, scopeId });
+    return get(`/servers/${serverId}/permission-overrides?${query.toString()}`);
+  }
+
+  async function updatePermissionOverride(serverId, override) {
+    return put(`/servers/${serverId}/permission-overrides`, override);
+  }
+
   async function getServerBans(serverId) {
     return get(`/servers/${serverId}/bans`);
   }
@@ -279,6 +315,13 @@ export function AppProvider({ children }) {
     joinInvite,
     removeMember,
     updateMemberRole,
+    getServerRoles,
+    createServerRole,
+    updateServerRole,
+    deleteServerRole,
+    setMemberCustomRole,
+    getPermissionOverrides,
+    updatePermissionOverride,
     getServerBans,
     unbanMember,
     selectServer: (id) => {

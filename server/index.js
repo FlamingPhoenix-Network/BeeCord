@@ -89,6 +89,68 @@ const messageTimes = new Map();
 const typingTimes = new Map();
 const asyncRoute = (handler) => (req, res, next) =>
   Promise.resolve(handler(req, res, next)).catch(next);
+const SERVER_PERMISSIONS = [
+  "view_channels",
+  "send_messages",
+  "connect_voice",
+  "manage_messages",
+  "manage_channels",
+  "manage_roles",
+  "manage_members",
+  "manage_invites",
+  "manage_server",
+];
+const CHANNEL_SCOPE_PERMISSIONS = [
+  "view_channels",
+  "send_messages",
+  "connect_voice",
+  "manage_messages",
+  "manage_channels",
+];
+const PERMISSION_FIELDS = {
+  viewChannels: "view_channels",
+  sendMessages: "send_messages",
+  connectVoice: "connect_voice",
+  manageMessages: "manage_messages",
+  manageChannels: "manage_channels",
+  manageRoles: "manage_roles",
+  manageMembers: "manage_members",
+  manageInvites: "manage_invites",
+  manageServer: "manage_server",
+};
+const DEFAULT_SERVER_ROLES = [
+  {
+    name: "Member",
+    baseRole: "member",
+    color: "#64748b",
+    position: 10,
+    permissions: ["view_channels", "send_messages", "connect_voice"],
+  },
+  {
+    name: "Moderator",
+    baseRole: "moderator",
+    color: "#22c55e",
+    position: 50,
+    permissions: [
+      "view_channels", "send_messages", "connect_voice", "manage_messages",
+      "manage_channels", "manage_members", "manage_invites",
+    ],
+  },
+  {
+    name: "Admin",
+    baseRole: "admin",
+    color: "#f59e0b",
+    position: 80,
+    permissions: SERVER_PERMISSIONS,
+  },
+  {
+    name: "Owner",
+    baseRole: "owner",
+    color: "#ef4444",
+    position: 100,
+    permissions: SERVER_PERMISSIONS,
+  },
+];
 
 function httpError(status, message) {
   const error = new Error(message);
@@ -214,7 +276,7 @@ function requireServerRole(...allowedRoles) {
 
 async function requireChannelMember(userId, channelId) {
   const result = await pool.query(
-    `SELECT c.id, c.server_id, c.type
+    `SELECT c.id, c.server_id, c.type, c.category_id
      FROM channels c
      LEFT JOIN server_members sm ON sm.server_id = c.server_id AND sm.user_id = $2
      JOIN users u ON u.id = $2
@@ -222,7 +284,144 @@ async function requireChannelMember(userId, channelId) {
     [channelId, userId]
   );
   if (!result.rowCount) throw httpError(404, "Channel not found");
-  return result.rows[0];
+  const channel = result.rows[0];
+  const context = await getPermissionContext(userId, channel.server_id);
+  if (!hasServerPermission(context, "view_channels", {
+    categoryId: channel.category_id,
+    channelId: channel.id,
+  })) {
+    throw httpError(404, "Channel not found");
+  }
+  return {
+    ...channel,
+    permissionContext: context,
+    permissions: effectivePermissions(context, {
+      categoryId: channel.category_id,
+      channelId: channel.id,
+    }),
+  };
+}
+
+async function seedDefaultServerRoles(queryable, serverId) {
+  for (const role of DEFAULT_SERVER_ROLES) {
+    await queryable.query(
+      `INSERT INTO server_roles (id, server_id, name, base_role, color, position, permissions)
+       VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+      [crypto.randomUUID(), serverId, role.name, role.baseRole, role.color, role.position, role.permissions]
+    );
+  }
+}
+
+async function getPermissionContext(userId, serverId) {
+  const user = await pool.query("SELECT system_role FROM users WHERE id = $1", [userId]);
+  if (user.rows[0]?.system_role === "admin") {
+    return { systemAdmin: true, baseRole: "owner", roles: [], overrides: [] };
+  }
+  const membership = await pool.query(
+    "SELECT role FROM server_members WHERE server_id = $1 AND user_id = $2",
+    [serverId, userId]
+  );
+  if (!membership.rowCount) return null;
+  const baseRole = membership.rows[0].role;
+  const roles = await pool.query(
+    `SELECT r.id, r.name, r.base_role, r.color, r.position, r.permissions
+     FROM server_roles r
+     WHERE r.server_id = $1 AND (
+       r.base_role = $2 OR EXISTS (
+         SELECT 1 FROM server_member_roles mr
+         WHERE mr.server_id = $1 AND mr.user_id = $3 AND mr.role_id = r.id
+       )
+     )`,
+    [serverId, baseRole, userId]
+  );
+  const roleIds = roles.rows.map((role) => role.id);
+  const overrides = roleIds.length
+    ? await pool.query(
+      `SELECT role_id, category_id, channel_id, allow_permissions, deny_permissions
+       FROM server_permission_overrides
+       WHERE server_id = $1 AND role_id = ANY($2::uuid[])`,
+      [serverId, roleIds]
+    )
+    : { rows: [] };
+  return {
+    systemAdmin: false,
+    baseRole,
+    roles: roles.rows,
+    overrides: overrides.rows,
+  };
+}
+
+function applyPermissionOverrides(current, context, scopeField, scopeId, permission) {
+  if (!scopeId) return current;
+  const roleIds = new Set(context.roles.map((role) => role.id));
+  const matching = context.overrides.filter((override) => (
+    override[scopeField] === scopeId && roleIds.has(override.role_id)
+  ));
+  if (matching.some((override) => override.allow_permissions.includes(permission))) return true;
+  if (matching.some((override) => override.deny_permissions.includes(permission))) return false;
+  return current;
+}
+
+function hasServerPermission(context, permission, scope = {}) {
+  if (!context) return false;
+  if (context.systemAdmin || context.baseRole === "owner") return true;
+  let allowed = context.roles.some((role) => role.permissions.includes(permission));
+  allowed = applyPermissionOverrides(allowed, context, "category_id", scope.categoryId, permission);
+  return applyPermissionOverrides(allowed, context, "channel_id", scope.channelId, permission);
+}
+
+function effectivePermissions(context, scope = {}) {
+  return Object.fromEntries(Object.entries(PERMISSION_FIELDS).map(([field, permission]) => (
+    [field, hasServerPermission(context, permission, scope)]
+  )));
+}
+
+function assertPermission(context, permission, scope, message = "Insufficient server permissions") {
+  if (!hasServerPermission(context, permission, scope)) throw httpError(403, message);
+}
+
+function assertCanGrantPermissions(context, permissions) {
+  if (context.baseRole === "owner" || context.systemAdmin) return;
+  const elevated = permissions.find((permission) => !hasServerPermission(context, permission));
+  if (elevated) {
+    throw httpError(403, `You cannot grant a permission you do not have: ${elevated}`);
+  }
+}
+
+function requireServerPermission(permission) {
+  return asyncRoute(async (req, _res, next) => {
+    const context = await getPermissionContext(req.user.id, req.params.serverId);
+    assertPermission(context, permission);
+    req.permissionContext = context;
+    req.serverRole = context.baseRole;
+    next();
+  });
+}
+
+function ensureCanManageRole(context, targetRole) {
+  if (context.baseRole === "owner" || context.systemAdmin) return;
+  const topPosition = Math.max(0, ...context.roles.map((role) => role.position));
+  if (targetRole.position >= topPosition) {
+    throw httpError(403, "You cannot manage a role at or above your highest role");
+  }
+}
+
+function validatePermissionList(value, {
+  allowManageServer = false,
+  allowedPermissions = SERVER_PERMISSIONS,
+} = {}) {
+  if (!Array.isArray(value) || value.some((permission) => (
+    typeof permission !== "string" ||
+    !allowedPermissions.includes(permission) ||
+    (!allowManageServer && permission === "manage_server")
+  ))) {
+    throw httpError(400, "Invalid permission list");
+  }
+  return [...new Set(value)];
+}
+
+function emitServerPermissionsUpdated(serverId) {
+  io.emit("server_permissions_updated", { serverId });
 }
 
 function regenerateSession(req, userId) {
@@ -504,14 +703,18 @@ app.get("/api/servers", requireAuth, asyncRoute(async (req, res) => {
      ORDER BY s.created_at`,
     [req.user.id, req.user.system_role]
   );
-  res.json(result.rows.map((row) => ({
-    id: row.id,
-    name: row.name,
-    description: row.description,
-    ownerId: row.owner_id,
-    memberIds: row.member_ids,
-    currentRole: row.current_role,
-    createdAt: row.created_at,
+  res.json(await Promise.all(result.rows.map(async (row) => {
+    const context = await getPermissionContext(req.user.id, row.id);
+    return {
+      id: row.id,
+      name: row.name,
+      description: row.description,
+      ownerId: row.owner_id,
+      memberIds: row.member_ids,
+      currentRole: row.current_role,
+      permissions: effectivePermissions(context),
+      createdAt: row.created_at,
+    };
   })));
 }));
 
@@ -533,6 +736,7 @@ app.post("/api/servers", requireAuth, requireCsrf, asyncRoute(async (req, res) =
       "INSERT INTO server_members (server_id, user_id, role) VALUES ($1, $2, 'owner')",
       [serverId, req.user.id]
     );
+    await seedDefaultServerRoles(client, serverId);
     await client.query(
       `INSERT INTO channels (id, server_id, name, topic)
        VALUES ($1, $2, 'general', 'Welcome to your server')`,
@@ -547,6 +751,7 @@ app.post("/api/servers", requireAuth, requireCsrf, asyncRoute(async (req, res) =
       ownerId: serverRow.owner_id,
       memberIds: [req.user.id],
       currentRole: "owner",
+      permissions: effectivePermissions({ baseRole: "owner", roles: [], overrides: [] }),
       createdAt: serverRow.created_at,
     });
   } catch (error) {
@@ -564,7 +769,11 @@ app.get("/api/servers/:serverId/channels", requireAuth, requireServerRole("owner
      ORDER BY category_id NULLS FIRST, position, created_at`,
     [req.params.serverId]
   );
-  res.json(result.rows.map((row) => ({
+  const context = await getPermissionContext(req.user.id, req.params.serverId);
+  res.json(result.rows.filter((row) => hasServerPermission(context, "view_channels", {
+    categoryId: row.category_id,
+    channelId: row.id,
+  })).map((row) => ({
     id: row.id,
     serverId: row.server_id,
     name: row.name,
@@ -572,6 +781,10 @@ app.get("/api/servers/:serverId/channels", requireAuth, requireServerRole("owner
     topic: row.topic,
     categoryId: row.category_id,
     position: row.position,
+    permissions: effectivePermissions(context, {
+      categoryId: row.category_id,
+      channelId: row.id,
+    }),
     createdAt: row.created_at,
   })));
 }));
@@ -583,16 +796,33 @@ app.get("/api/servers/:serverId/categories", requireAuth, requireServerRole("own
      ORDER BY position, created_at`,
     [req.params.serverId]
   );
-  res.json(result.rows.map((row) => ({
+  const context = await getPermissionContext(req.user.id, req.params.serverId);
+  const channelResult = await pool.query(
+    "SELECT id, category_id FROM channels WHERE server_id = $1",
+    [req.params.serverId]
+  );
+  const visibleCategoryIds = new Set(channelResult.rows
+    .filter((channel) => hasServerPermission(context, "view_channels", {
+      categoryId: channel.category_id,
+      channelId: channel.id,
+    }))
+    .map((channel) => channel.category_id)
+    .filter(Boolean));
+  res.json(result.rows.filter((row) => (
+    visibleCategoryIds.has(row.id) || hasServerPermission(context, "view_channels", {
+    categoryId: row.id,
+    })
+  )).map((row) => ({
     id: row.id,
     serverId: row.server_id,
     name: row.name,
     position: row.position,
+    permissions: effectivePermissions(context, { categoryId: row.id }),
     createdAt: row.created_at,
   })));
 }));
 
-app.post("/api/servers/:serverId/categories", requireAuth, requireCsrf, requireServerRole("owner", "admin", "moderator", "member"), asyncRoute(async (req, res) => {
+app.post("/api/servers/:serverId/categories", requireAuth, requireCsrf, requireServerPermission("manage_channels"), asyncRoute(async (req, res) => {
   const name = typeof req.body.name === "string" ? req.body.name.trim() : "";
   if (!validText(name, 100)) throw httpError(400, "Category name must be 1-100 characters");
   const result = await pool.query(
@@ -618,6 +848,13 @@ app.post("/api/servers/:serverId/categories", requireAuth, requireCsrf, requireS
 app.patch("/api/servers/:serverId/categories/:categoryId", requireAuth, requireCsrf, requireServerRole("owner", "admin", "moderator", "member"), asyncRoute(async (req, res) => {
   const name = typeof req.body.name === "string" ? req.body.name.trim() : "";
   if (!validText(name, 100)) throw httpError(400, "Category name must be 1-100 characters");
+  const context = await getPermissionContext(req.user.id, req.params.serverId);
+  const category = await pool.query(
+    "SELECT id FROM server_categories WHERE id = $1 AND server_id = $2",
+    [req.params.categoryId, req.params.serverId]
+  );
+  if (!category.rowCount) throw httpError(404, "Category not found");
+  assertPermission(context, "manage_channels", { categoryId: req.params.categoryId });
   const result = await pool.query(
     `UPDATE server_categories SET name = $1
      WHERE id = $2 AND server_id = $3
@@ -637,11 +874,19 @@ app.patch("/api/servers/:serverId/categories/:categoryId", requireAuth, requireC
 }));
 
 app.delete("/api/servers/:serverId/categories/:categoryId", requireAuth, requireCsrf, requireServerRole("owner", "admin", "moderator", "member"), asyncRoute(async (req, res) => {
+  const context = await getPermissionContext(req.user.id, req.params.serverId);
+  const category = await pool.query(
+    "SELECT id FROM server_categories WHERE id = $1 AND server_id = $2",
+    [req.params.categoryId, req.params.serverId]
+  );
+  if (!category.rowCount) throw httpError(404, "Category not found");
+  assertPermission(context, "manage_channels", { categoryId: req.params.categoryId });
   const result = await pool.query(
     "DELETE FROM server_categories WHERE id = $1 AND server_id = $2 RETURNING id",
     [req.params.categoryId, req.params.serverId]
   );
   if (!result.rowCount) throw httpError(404, "Category not found");
+  await refreshServerSocketPermissions(req.params.serverId);
   emitServerStructureUpdated(req.params.serverId);
   res.json({ ok: true });
 }));
@@ -664,6 +909,8 @@ app.post("/api/servers/:serverId/channels", requireAuth, requireCsrf, requireSer
     );
     if (!category.rowCount) throw httpError(400, "Category does not belong to this server");
   }
+  const context = await getPermissionContext(req.user.id, req.params.serverId);
+  assertPermission(context, "manage_channels", { categoryId });
   const result = await pool.query(
     `INSERT INTO channels (id, server_id, name, type, topic, category_id, position)
      VALUES (
@@ -714,6 +961,14 @@ app.patch("/api/servers/:serverId/channels/:channelId", requireAuth, requireCsrf
     );
     if (!category.rowCount) throw httpError(400, "Category does not belong to this server");
   }
+  const context = await getPermissionContext(req.user.id, req.params.serverId);
+  assertPermission(context, "manage_channels", {
+    categoryId: channel.category_id,
+    channelId: channel.id,
+  });
+  if (categoryId !== channel.category_id) {
+    assertPermission(context, "manage_channels", { categoryId });
+  }
   const result = await pool.query(
     `UPDATE channels
      SET name = $1, topic = $2, type = $3, category_id = $4::uuid,
@@ -736,6 +991,7 @@ app.patch("/api/servers/:serverId/channels/:channelId", requireAuth, requireCsrf
       socket.leave(`channel:${req.params.channelId}`);
     }
   }
+  await refreshServerSocketPermissions(row.server_id);
   emitServerStructureUpdated(row.server_id);
   res.json({
     id: row.id,
@@ -750,6 +1006,16 @@ app.patch("/api/servers/:serverId/channels/:channelId", requireAuth, requireCsrf
 }));
 
 app.delete("/api/servers/:serverId/channels/:channelId", requireAuth, requireCsrf, requireServerRole("owner", "admin", "moderator", "member"), asyncRoute(async (req, res) => {
+  const current = await pool.query(
+    "SELECT category_id FROM channels WHERE id = $1 AND server_id = $2",
+    [req.params.channelId, req.params.serverId]
+  );
+  if (!current.rowCount) throw httpError(404, "Channel not found");
+  const context = await getPermissionContext(req.user.id, req.params.serverId);
+  assertPermission(context, "manage_channels", {
+    categoryId: current.rows[0].category_id,
+    channelId: req.params.channelId,
+  });
   const result = await pool.query(
     "DELETE FROM channels WHERE id = $1 AND server_id = $2 RETURNING id",
     [req.params.channelId, req.params.serverId]
@@ -791,16 +1057,20 @@ app.delete("/api/channels/:channelId/messages/:messageId", requireAuth, requireC
   const channel = await requireChannelMember(req.user.id, req.params.channelId);
   if (channel.type !== "text") throw httpError(400, "Voice channels do not contain text messages");
   const result = await pool.query(
-    `SELECT m.user_id, sm.role
+    `SELECT m.user_id
      FROM channel_messages m
-     JOIN channels c ON c.id = m.channel_id
-     LEFT JOIN server_members sm ON sm.server_id = c.server_id AND sm.user_id = $3
      WHERE m.id = $1 AND m.channel_id = $2`,
-    [req.params.messageId, req.params.channelId, req.user.id]
+    [req.params.messageId, req.params.channelId]
   );
   if (!result.rowCount) throw httpError(404, "Message not found");
-  const { user_id: authorId, role } = result.rows[0];
-  if (authorId !== req.user.id && req.user.system_role !== "admin" && !["owner", "admin", "moderator"].includes(role)) {
+  const { user_id: authorId } = result.rows[0];
+  if (
+    authorId !== req.user.id &&
+    !hasServerPermission(channel.permissionContext, "manage_messages", {
+      categoryId: channel.category_id,
+      channelId: channel.id,
+    })
+  ) {
     throw httpError(403, "Insufficient permissions to delete this message");
   }
   await pool.query("DELETE FROM channel_messages WHERE id = $1", [req.params.messageId]);
@@ -872,7 +1142,15 @@ app.get("/api/dms/:dmId/messages", requireAuth, asyncRoute(async (req, res) => {
 
 app.get("/api/servers/:serverId/members", requireAuth, requireServerRole("owner", "admin", "moderator", "member"), asyncRoute(async (req, res) => {
   const result = await pool.query(
-    `SELECT u.id, u.username, u.display_name, u.avatar_url, u.system_role, sm.role, sm.joined_at
+    `SELECT u.id, u.username, u.display_name, u.avatar_url, u.system_role, sm.role, sm.joined_at,
+            COALESCE((
+              SELECT JSON_AGG(JSON_BUILD_OBJECT(
+                'id', r.id, 'name', r.name, 'color', r.color, 'position', r.position
+              ) ORDER BY r.position DESC)
+              FROM server_member_roles mr
+              JOIN server_roles r ON r.id = mr.role_id AND r.server_id = mr.server_id
+              WHERE mr.server_id = sm.server_id AND mr.user_id = sm.user_id
+            ), '[]'::json) AS custom_roles
      FROM server_members sm JOIN users u ON u.id = sm.user_id
      WHERE sm.server_id = $1 ORDER BY sm.joined_at`,
     [req.params.serverId]
@@ -886,10 +1164,11 @@ app.get("/api/servers/:serverId/members", requireAuth, requireServerRole("owner"
     role: row.role,
     status: onlineSockets.has(row.id) ? "online" : "offline",
     joinedAt: row.joined_at,
+    customRoles: row.custom_roles,
   })));
 }));
 
-app.post("/api/servers/:serverId/invites", requireAuth, requireCsrf, requireServerRole("owner", "admin", "moderator"), asyncRoute(async (req, res) => {
+app.post("/api/servers/:serverId/invites", requireAuth, requireCsrf, requireServerPermission("manage_invites"), asyncRoute(async (req, res) => {
   const maxUses = req.body.maxUses ?? null;
   const expiresInHours = req.body.expiresInHours ?? 168;
   if (maxUses !== null && (!Number.isInteger(maxUses) || maxUses < 1 || maxUses > 10000)) {
@@ -949,9 +1228,278 @@ app.post("/api/invites/:code/join", requireAuth, requireCsrf, asyncRoute(async (
   }
 }));
 
-const roleRank = { member: 1, moderator: 2, admin: 3, owner: 4 };
+app.get("/api/servers/:serverId/roles", requireAuth, requireServerRole("owner", "admin", "moderator", "member"), asyncRoute(async (req, res) => {
+  const [roles, context] = await Promise.all([
+    pool.query(
+      `SELECT id, name, base_role, color, position, permissions
+       FROM server_roles WHERE server_id = $1 ORDER BY position DESC, name`,
+      [req.params.serverId]
+    ),
+    getPermissionContext(req.user.id, req.params.serverId),
+  ]);
+  res.json({
+    roles: roles.rows.map((role) => ({
+      id: role.id,
+      name: role.name,
+      baseRole: role.base_role,
+      isBuiltIn: Boolean(role.base_role),
+      color: role.color,
+      position: role.position,
+      permissions: role.permissions,
+    })),
+    assignedRoleIds: context.roles.filter((role) => !role.base_role).map((role) => role.id),
+    permissions: effectivePermissions(context),
+  });
+}));
 
-app.patch("/api/servers/:serverId/members/:userId/role", requireAuth, requireCsrf, requireServerRole("owner", "admin"), asyncRoute(async (req, res) => {
+app.post("/api/servers/:serverId/roles", requireAuth, requireCsrf, requireServerPermission("manage_roles"), asyncRoute(async (req, res) => {
+  const name = typeof req.body.name === "string" ? req.body.name.trim() : "";
+  const permissions = validatePermissionList(req.body.permissions || []);
+  assertCanGrantPermissions(req.permissionContext, permissions);
+  const color = typeof req.body.color === "string" ? req.body.color : "#64748b";
+  if (!validText(name, 32)) throw httpError(400, "Role name must be 1-32 characters");
+  if (!/^#[0-9a-fA-F]{6}$/.test(color)) throw httpError(400, "Role color must be a hex color");
+  const topPosition = req.permissionContext.systemAdmin
+    ? 100
+    : Math.max(0, ...req.permissionContext.roles.map((role) => role.position));
+  const nextPosition = await pool.query(
+    `SELECT COALESCE(MAX(position), 0) + 1 AS position
+     FROM server_roles WHERE server_id = $1 AND base_role IS NULL AND position < $2`,
+    [req.params.serverId, topPosition]
+  );
+  const position = Number(nextPosition.rows[0].position);
+  if (position >= topPosition) throw httpError(403, "There is no role position below your highest role");
+  const result = await pool.query(
+    `INSERT INTO server_roles (id, server_id, name, color, position, permissions)
+     VALUES ($1, $2, $3, $4, $5, $6)
+     RETURNING id, name, base_role, color, position, permissions`,
+    [crypto.randomUUID(), req.params.serverId, name, color, position, permissions]
+  );
+  await refreshServerSocketPermissions(req.params.serverId);
+  emitServerPermissionsUpdated(req.params.serverId);
+  res.status(201).json({
+    id: result.rows[0].id,
+    name: result.rows[0].name,
+    baseRole: result.rows[0].base_role,
+    isBuiltIn: false,
+    color: result.rows[0].color,
+    position: result.rows[0].position,
+    permissions: result.rows[0].permissions,
+  });
+}));
+
+app.patch("/api/servers/:serverId/roles/:roleId", requireAuth, requireCsrf, requireServerPermission("manage_roles"), asyncRoute(async (req, res) => {
+  const current = await pool.query(
+    `SELECT id, name, base_role, color, position, permissions
+     FROM server_roles WHERE id = $1 AND server_id = $2`,
+    [req.params.roleId, req.params.serverId]
+  );
+  if (!current.rowCount) throw httpError(404, "Role not found");
+  const role = current.rows[0];
+  ensureCanManageRole(req.permissionContext, role);
+  if (role.base_role === "owner") throw httpError(400, "The owner role cannot be edited");
+  const name = req.body.name === undefined ? role.name
+    : typeof req.body.name === "string" ? req.body.name.trim() : "";
+  const color = req.body.color === undefined ? role.color : req.body.color;
+  const permissions = req.body.permissions === undefined
+    ? role.permissions
+    : validatePermissionList(req.body.permissions, {
+      allowManageServer: role.base_role === "admin" && req.permissionContext.baseRole === "owner",
+    });
+  assertCanGrantPermissions(req.permissionContext, permissions);
+  if (role.base_role && name !== role.name) throw httpError(400, "Built-in role names cannot be changed");
+  if (!validText(name, 32)) throw httpError(400, "Role name must be 1-32 characters");
+  if (typeof color !== "string" || !/^#[0-9a-fA-F]{6}$/.test(color)) {
+    throw httpError(400, "Role color must be a hex color");
+  }
+  const result = await pool.query(
+    `UPDATE server_roles SET name = $1, color = $2, permissions = $3
+     WHERE id = $4 AND server_id = $5
+     RETURNING id, name, base_role, color, position, permissions`,
+    [name, color, permissions, req.params.roleId, req.params.serverId]
+  );
+  await refreshServerSocketPermissions(req.params.serverId);
+  emitServerPermissionsUpdated(req.params.serverId);
+  res.json({
+    id: result.rows[0].id,
+    name: result.rows[0].name,
+    baseRole: result.rows[0].base_role,
+    isBuiltIn: Boolean(result.rows[0].base_role),
+    color: result.rows[0].color,
+    position: result.rows[0].position,
+    permissions: result.rows[0].permissions,
+  });
+}));
+
+app.delete("/api/servers/:serverId/roles/:roleId", requireAuth, requireCsrf, requireServerPermission("manage_roles"), asyncRoute(async (req, res) => {
+  const role = await pool.query(
+    `SELECT id, base_role, position FROM server_roles
+     WHERE id = $1 AND server_id = $2`,
+    [req.params.roleId, req.params.serverId]
+  );
+  if (!role.rowCount) throw httpError(404, "Role not found");
+  if (role.rows[0].base_role) throw httpError(400, "Built-in roles cannot be deleted");
+  ensureCanManageRole(req.permissionContext, role.rows[0]);
+  await pool.query(
+    "DELETE FROM server_roles WHERE id = $1 AND server_id = $2",
+    [req.params.roleId, req.params.serverId]
+  );
+  await refreshServerSocketPermissions(req.params.serverId);
+  emitServerPermissionsUpdated(req.params.serverId);
+  res.json({ ok: true });
+}));
+
+app.post("/api/servers/:serverId/members/:userId/roles/:roleId", requireAuth, requireCsrf, requireServerPermission("manage_roles"), asyncRoute(async (req, res) => {
+  if (req.params.userId === req.user.id) throw httpError(403, "You cannot assign a role to yourself");
+  const targetRole = await pool.query(
+    `SELECT id, base_role, position, permissions FROM server_roles
+     WHERE id = $1 AND server_id = $2`,
+    [req.params.roleId, req.params.serverId]
+  );
+  if (!targetRole.rowCount) throw httpError(404, "Role not found");
+  if (targetRole.rows[0].base_role) throw httpError(400, "Use the member role control for built-in roles");
+  ensureCanManageRole(req.permissionContext, targetRole.rows[0]);
+  assertCanGrantPermissions(req.permissionContext, targetRole.rows[0].permissions);
+  const targetMember = await getPermissionContext(req.params.userId, req.params.serverId);
+  if (!targetMember) throw httpError(404, "Member not found");
+  if (targetMember.systemAdmin) throw httpError(403, "Cannot change a system administrator's roles");
+  ensureCanManageRole(req.permissionContext, {
+    position: Math.max(0, ...targetMember.roles.map((role) => role.position)),
+  });
+  await pool.query(
+    `INSERT INTO server_member_roles (server_id, user_id, role_id)
+     VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`,
+    [req.params.serverId, req.params.userId, req.params.roleId]
+  );
+  io.emit("server_member_roles_updated", {
+    serverId: req.params.serverId,
+    userId: req.params.userId,
+  });
+  await refreshServerSocketPermissions(req.params.serverId);
+  emitServerPermissionsUpdated(req.params.serverId);
+  res.json({ ok: true });
+}));
+
+app.delete("/api/servers/:serverId/members/:userId/roles/:roleId", requireAuth, requireCsrf, requireServerPermission("manage_roles"), asyncRoute(async (req, res) => {
+  if (req.params.userId === req.user.id) throw httpError(403, "You cannot change your own roles");
+  const targetRole = await pool.query(
+    `SELECT id, base_role, position FROM server_roles
+     WHERE id = $1 AND server_id = $2`,
+    [req.params.roleId, req.params.serverId]
+  );
+  if (!targetRole.rowCount) throw httpError(404, "Role not found");
+  if (targetRole.rows[0].base_role) throw httpError(400, "Built-in roles cannot be removed here");
+  ensureCanManageRole(req.permissionContext, targetRole.rows[0]);
+  const targetMember = await getPermissionContext(req.params.userId, req.params.serverId);
+  if (!targetMember) throw httpError(404, "Member not found");
+  if (targetMember.systemAdmin) throw httpError(403, "Cannot change a system administrator's roles");
+  ensureCanManageRole(req.permissionContext, {
+    position: Math.max(0, ...targetMember.roles.map((role) => role.position)),
+  });
+  await pool.query(
+    `DELETE FROM server_member_roles
+     WHERE server_id = $1 AND user_id = $2 AND role_id = $3`,
+    [req.params.serverId, req.params.userId, req.params.roleId]
+  );
+  io.emit("server_member_roles_updated", {
+    serverId: req.params.serverId,
+    userId: req.params.userId,
+  });
+  await refreshServerSocketPermissions(req.params.serverId);
+  emitServerPermissionsUpdated(req.params.serverId);
+  res.json({ ok: true });
+}));
+
+app.get("/api/servers/:serverId/permission-overrides", requireAuth, requireServerPermission("manage_roles"), asyncRoute(async (req, res) => {
+  const { scopeType, scopeId } = req.query;
+  if (!["category", "channel"].includes(scopeType) || typeof scopeId !== "string") {
+    throw httpError(400, "A category or channel scope is required");
+  }
+  const targetColumn = scopeType === "category" ? "category_id" : "channel_id";
+  const targetTable = scopeType === "category" ? "server_categories" : "channels";
+  const target = await pool.query(
+    `SELECT id FROM ${targetTable} WHERE id = $1 AND server_id = $2`,
+    [scopeId, req.params.serverId]
+  );
+  if (!target.rowCount) throw httpError(404, "Permission target not found");
+  const result = await pool.query(
+    `SELECT role_id, allow_permissions, deny_permissions
+     FROM server_permission_overrides
+     WHERE server_id = $1 AND ${targetColumn} = $2`,
+    [req.params.serverId, scopeId]
+  );
+  res.json(result.rows.map((row) => ({
+    roleId: row.role_id,
+    allowPermissions: row.allow_permissions,
+    denyPermissions: row.deny_permissions,
+  })));
+}));
+
+app.put("/api/servers/:serverId/permission-overrides", requireAuth, requireCsrf, requireServerPermission("manage_roles"), asyncRoute(async (req, res) => {
+  const { scopeType, scopeId, roleId } = req.body;
+  if (!["category", "channel"].includes(scopeType) ||
+    typeof scopeId !== "string" || typeof roleId !== "string") {
+    throw httpError(400, "Invalid permission override target");
+  }
+  const allowPermissions = validatePermissionList(req.body.allowPermissions, {
+    allowedPermissions: CHANNEL_SCOPE_PERMISSIONS,
+  });
+  const denyPermissions = validatePermissionList(req.body.denyPermissions, {
+    allowedPermissions: CHANNEL_SCOPE_PERMISSIONS,
+  });
+  assertCanGrantPermissions(req.permissionContext, allowPermissions);
+  if (allowPermissions.some((permission) => denyPermissions.includes(permission))) {
+    throw httpError(400, "A permission cannot be both allowed and denied");
+  }
+  const targetRole = await pool.query(
+    `SELECT id, base_role, position FROM server_roles
+     WHERE id = $1 AND server_id = $2`,
+    [roleId, req.params.serverId]
+  );
+  if (!targetRole.rowCount) throw httpError(404, "Role not found");
+  if (targetRole.rows[0].base_role === "owner") throw httpError(400, "Owner permissions cannot be overridden");
+  ensureCanManageRole(req.permissionContext, targetRole.rows[0]);
+  const targetTable = scopeType === "category" ? "server_categories" : "channels";
+  const targetColumn = scopeType === "category" ? "category_id" : "channel_id";
+  const target = await pool.query(
+    `SELECT id FROM ${targetTable} WHERE id = $1 AND server_id = $2`,
+    [scopeId, req.params.serverId]
+  );
+  if (!target.rowCount) throw httpError(404, "Permission target not found");
+  if (!allowPermissions.length && !denyPermissions.length) {
+    await pool.query(
+      `DELETE FROM server_permission_overrides
+       WHERE server_id = $1 AND ${targetColumn} = $2 AND role_id = $3`,
+      [req.params.serverId, scopeId, roleId]
+    );
+  } else if (scopeType === "category") {
+    await pool.query(
+      `INSERT INTO server_permission_overrides
+         (id, server_id, role_id, category_id, allow_permissions, deny_permissions)
+       VALUES ($1, $2, $3, $4, $5, $6)
+       ON CONFLICT (server_id, category_id, role_id) WHERE category_id IS NOT NULL
+       DO UPDATE SET allow_permissions = EXCLUDED.allow_permissions,
+                     deny_permissions = EXCLUDED.deny_permissions`,
+      [crypto.randomUUID(), req.params.serverId, roleId, scopeId, allowPermissions, denyPermissions]
+    );
+  } else {
+    await pool.query(
+      `INSERT INTO server_permission_overrides
+         (id, server_id, role_id, channel_id, allow_permissions, deny_permissions)
+       VALUES ($1, $2, $3, $4, $5, $6)
+       ON CONFLICT (server_id, channel_id, role_id) WHERE channel_id IS NOT NULL
+       DO UPDATE SET allow_permissions = EXCLUDED.allow_permissions,
+                     deny_permissions = EXCLUDED.deny_permissions`,
+      [crypto.randomUUID(), req.params.serverId, roleId, scopeId, allowPermissions, denyPermissions]
+    );
+  }
+  await refreshServerSocketPermissions(req.params.serverId);
+  emitServerPermissionsUpdated(req.params.serverId);
+  res.json({ ok: true });
+}));
+
+app.patch("/api/servers/:serverId/members/:userId/role", requireAuth, requireCsrf, requireServerPermission("manage_roles"), asyncRoute(async (req, res) => {
+  if (req.params.userId === req.user.id) throw httpError(403, "You cannot change your own role");
   const newRole = req.body.role;
   if (!["admin", "moderator", "member"].includes(newRole)) throw httpError(400, "Invalid role");
   if (req.serverRole !== "owner" && newRole === "admin") throw httpError(403, "Only the owner can assign admin roles");
@@ -961,38 +1509,48 @@ app.patch("/api/servers/:serverId/members/:userId/role", requireAuth, requireCsr
   );
   if (!targetResult.rowCount) throw httpError(404, "Member not found");
   const targetRole = targetResult.rows[0].role;
-  if (targetRole === "owner" || (req.serverRole !== "owner" && roleRank[targetRole] >= roleRank[req.serverRole])) {
-    throw httpError(403, "Cannot change this member's role");
-  }
+  const targetContext = await getPermissionContext(req.params.userId, req.params.serverId);
+  if (targetContext.systemAdmin) throw httpError(403, "Cannot change a system administrator's role");
+  const targetPosition = Math.max(0, ...targetContext.roles.map((role) => role.position));
+  ensureCanManageRole(req.permissionContext, { position: targetPosition });
+  if (targetRole === "owner") throw httpError(403, "Cannot change this member's role");
+  const newRolePosition = await pool.query(
+    "SELECT position, permissions FROM server_roles WHERE server_id = $1 AND base_role = $2",
+    [req.params.serverId, newRole]
+  );
+  if (!newRolePosition.rowCount) throw httpError(500, "Built-in server role is missing");
+  ensureCanManageRole(req.permissionContext, newRolePosition.rows[0]);
+  assertCanGrantPermissions(req.permissionContext, newRolePosition.rows[0].permissions);
   const result = await pool.query(
     `UPDATE server_members SET role = $1
      WHERE server_id = $2 AND user_id = $3
      RETURNING user_id, role`,
     [newRole, req.params.serverId, req.params.userId]
   );
+  await refreshServerSocketPermissions(req.params.serverId);
   io.emit("server_member_updated", { serverId: req.params.serverId, userId: result.rows[0].user_id, role: result.rows[0].role });
+  emitServerPermissionsUpdated(req.params.serverId);
   res.json({ userId: result.rows[0].user_id, role: result.rows[0].role });
 }));
 
-app.delete("/api/servers/:serverId/members/:userId", requireAuth, requireCsrf, requireServerRole("owner", "admin", "moderator"), asyncRoute(async (req, res) => {
+app.delete("/api/servers/:serverId/members/:userId", requireAuth, requireCsrf, requireServerPermission("manage_members"), asyncRoute(async (req, res) => {
   const target = await pool.query(
     "SELECT role FROM server_members WHERE server_id = $1 AND user_id = $2",
     [req.params.serverId, req.params.userId]
   );
   if (!target.rowCount) throw httpError(404, "Member not found");
-  if (
-    target.rows[0].role === "owner" ||
-    (req.serverRole !== "owner" && roleRank[target.rows[0].role] >= roleRank[req.serverRole])
-  ) {
-    throw httpError(403, "Cannot remove this member");
-  }
+  const targetContext = await getPermissionContext(req.params.userId, req.params.serverId);
+  if (targetContext.systemAdmin) throw httpError(403, "Cannot remove a system administrator");
+  const targetPosition = Math.max(0, ...targetContext.roles.map((role) => role.position));
+  ensureCanManageRole(req.permissionContext, { position: targetPosition });
+  if (target.rows[0].role === "owner") throw httpError(403, "Cannot remove this member");
   await pool.query("DELETE FROM server_members WHERE server_id = $1 AND user_id = $2", [req.params.serverId, req.params.userId]);
   await removeUserFromServerRooms(req.params.serverId, req.params.userId);
   io.emit("server_member_removed", { serverId: req.params.serverId, userId: req.params.userId });
   res.json({ ok: true });
 }));
 
-app.get("/api/servers/:serverId/bans", requireAuth, requireServerRole("owner", "admin", "moderator"), asyncRoute(async (req, res) => {
+app.get("/api/servers/:serverId/bans", requireAuth, requireServerPermission("manage_members"), asyncRoute(async (req, res) => {
   const result = await pool.query(
     `SELECT u.id, u.username, b.created_at
      FROM server_bans b JOIN users u ON u.id = b.user_id
@@ -1006,18 +1564,19 @@ app.get("/api/servers/:serverId/bans", requireAuth, requireServerRole("owner", "
   })));
 }));
 
-app.post("/api/servers/:serverId/bans/:userId", requireAuth, requireCsrf, requireServerRole("owner", "admin", "moderator"), asyncRoute(async (req, res) => {
+app.post("/api/servers/:serverId/bans/:userId", requireAuth, requireCsrf, requireServerPermission("manage_members"), asyncRoute(async (req, res) => {
   const userExists = await pool.query("SELECT 1 FROM users WHERE id = $1", [req.params.userId]);
   if (!userExists.rowCount) throw httpError(404, "User not found");
   const target = await pool.query(
     "SELECT role FROM server_members WHERE server_id = $1 AND user_id = $2",
     [req.params.serverId, req.params.userId]
   );
-  if (target.rows[0]?.role === "owner" || (
-    target.rowCount && req.serverRole !== "owner" &&
-    roleRank[target.rows[0].role] >= roleRank[req.serverRole]
-  )) {
-    throw httpError(403, "Cannot ban this member");
+  if (target.rowCount) {
+    const targetContext = await getPermissionContext(req.params.userId, req.params.serverId);
+    if (targetContext.systemAdmin) throw httpError(403, "Cannot ban a system administrator");
+    const targetPosition = Math.max(0, ...targetContext.roles.map((role) => role.position));
+    ensureCanManageRole(req.permissionContext, { position: targetPosition });
+    if (target.rows[0].role === "owner") throw httpError(403, "Cannot ban this member");
   }
   if (req.params.userId === req.user.id) throw httpError(400, "You cannot ban yourself");
   await pool.query(
@@ -1031,7 +1590,7 @@ app.post("/api/servers/:serverId/bans/:userId", requireAuth, requireCsrf, requir
   res.json({ ok: true });
 }));
 
-app.delete("/api/servers/:serverId/bans/:userId", requireAuth, requireCsrf, requireServerRole("owner", "admin", "moderator"), asyncRoute(async (req, res) => {
+app.delete("/api/servers/:serverId/bans/:userId", requireAuth, requireCsrf, requireServerPermission("manage_members"), asyncRoute(async (req, res) => {
   await pool.query(
     "DELETE FROM server_bans WHERE server_id = $1 AND user_id = $2",
     [req.params.serverId, req.params.userId]
@@ -1046,6 +1605,46 @@ async function removeUserFromServerRooms(serverId, userId) {
   for (const socket of sockets) {
     for (const channel of channels.rows) socket.leave(`channel:${channel.id}`);
     if (channelIds.has(socket.data.voiceChannelId)) await leaveVoice(socket);
+  }
+}
+
+async function refreshServerSocketPermissions(serverId) {
+  const channels = await pool.query(
+    "SELECT id, category_id, type FROM channels WHERE server_id = $1",
+    [serverId]
+  );
+  const contexts = new Map();
+  const getContext = async (userId) => {
+    if (!contexts.has(userId)) {
+      contexts.set(userId, await getPermissionContext(userId, serverId));
+    }
+    return contexts.get(userId);
+  };
+  for (const channel of channels.rows) {
+    const textSockets = await io.in(`channel:${channel.id}`).fetchSockets();
+    for (const socket of textSockets) {
+      const context = await getContext(socket.data.user.id);
+      if (!hasServerPermission(context, "view_channels", {
+        categoryId: channel.category_id,
+        channelId: channel.id,
+      })) {
+        socket.leave(`channel:${channel.id}`);
+        socket.data.textChannelId = null;
+      }
+    }
+    if (channel.type !== "voice") continue;
+    const voiceSockets = await io.in(`voice:${channel.id}`).fetchSockets();
+    for (const socket of voiceSockets) {
+      const context = await getContext(socket.data.user.id);
+      const scope = { categoryId: channel.category_id, channelId: channel.id };
+      if (
+        !hasServerPermission(context, "view_channels", scope) ||
+        !hasServerPermission(context, "connect_voice", scope)
+      ) {
+        await leaveVoice(socket);
+        socket.emit("voice_error", { error: "Your voice channel permissions changed" });
+      }
+    }
   }
 }
 
@@ -1159,6 +1758,10 @@ io.on("connection", (socket) => {
       if (typeof channelId !== "string") throw httpError(400, "Invalid voice channel");
       const channel = await requireChannelMember(user.id, channelId);
       if (channel.type !== "voice") throw httpError(400, "This is not a voice channel");
+      assertPermission(channel.permissionContext, "connect_voice", {
+        categoryId: channel.category_id,
+        channelId: channel.id,
+      });
       await leaveVoice(socket);
       const room = `voice:${channelId}`;
       const existingSockets = await io.in(room).fetchSockets();
@@ -1244,6 +1847,10 @@ io.on("connection", (socket) => {
       enforceMessageLimit(user.id);
       const channel = await requireChannelMember(user.id, channelId);
       if (channel.type !== "text") throw httpError(400, "Voice channels do not accept text messages");
+      assertPermission(channel.permissionContext, "send_messages", {
+        categoryId: channel.category_id,
+        channelId: channel.id,
+      });
       const result = await pool.query(
         `INSERT INTO channel_messages (id, channel_id, user_id, content)
          VALUES ($1, $2, $3, $4)
@@ -1311,6 +1918,10 @@ io.on("connection", (socket) => {
       typingTimes.set(user.id, Date.now());
       const channel = await requireChannelMember(user.id, channelId);
       if (channel.type !== "text") throw httpError(400, "Voice channels do not have typing indicators");
+      assertPermission(channel.permissionContext, "send_messages", {
+        categoryId: channel.category_id,
+        channelId: channel.id,
+      });
       socket.to(`channel:${channelId}`).emit("typing", {
         channelId,
         userId: user.id,

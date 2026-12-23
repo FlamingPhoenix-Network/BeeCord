@@ -48,6 +48,10 @@ export function patch(path, body) {
   return mutate("PATCH", path, body);
 }
 
+export function put(path, body) {
+  return mutate("PUT", path, body);
+}
+
 export function del(path) {
   return mutate("DELETE", path);
 }

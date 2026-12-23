@@ -6,11 +6,11 @@ A bee-themed real-time chat application with a React/Vite client and an Express,
 
 - Email/password registration and login, session logout, and username updates
 - Editable profiles with display names, bios, statuses, image URLs, and community badges
-- Discord-style channel categories, member-managed text/voice channels, and server member popouts
+- Discord-style channel categories, permission-controlled text/voice channels, and server member popouts
 - Browser-based peer-to-peer voice rooms with microphone controls
 - PostgreSQL persistence for users, servers, channels, messages, DMs, membership, invites, and bans
 - Private server membership, expiring invite links, and role-based permissions
-- Owner/admin/moderator roles, member kick/ban, and message deletion
+- Built-in and custom server roles, category/channel permission overrides, member kick/ban, and message deletion
 - First-account system administrator bootstrap, global account moderation, and badge management
 - Authenticated REST and Socket.IO, with identity derived from the server session
 - Online presence and typing indicators
@@ -107,11 +107,15 @@ All application endpoints except health, `/api/auth/csrf`, registration, and log
 | `POST` / `DELETE` | `/api/admin/users/:userId/ban` | Suspend or restore an account (system admin) |
 | `GET` / `POST` | `/api/servers` | List joined servers / create server |
 | `GET` | `/api/servers/:serverId/channels` | List channels |
-| `POST` | `/api/servers/:serverId/channels` | Create a text or voice channel (server member) |
-| `PATCH` / `DELETE` | `/api/servers/:serverId/channels/:channelId` | Edit or delete a channel (server member) |
-| `GET` / `POST` | `/api/servers/:serverId/categories` | List or create categories (server member) |
-| `PATCH` / `DELETE` | `/api/servers/:serverId/categories/:categoryId` | Edit or delete a category (server member) |
+| `POST` | `/api/servers/:serverId/channels` | Create a text or voice channel (manage-channels permission) |
+| `PATCH` / `DELETE` | `/api/servers/:serverId/channels/:channelId` | Edit or delete a channel (manage-channels permission) |
+| `GET` / `POST` | `/api/servers/:serverId/categories` | List or create categories (manage-channels permission to create) |
+| `PATCH` / `DELETE` | `/api/servers/:serverId/categories/:categoryId` | Edit or delete a category (manage-channels permission) |
 | `GET` | `/api/servers/:serverId/members` | List server members and roles |
+| `GET` | `/api/servers/:serverId/roles` | List built-in and custom roles |
+| `POST` / `PATCH` / `DELETE` | `/api/servers/:serverId/roles` and `/api/servers/:serverId/roles/:roleId` | Manage custom roles (manage-roles permission) |
+| `POST` / `DELETE` | `/api/servers/:serverId/members/:userId/roles/:roleId` | Assign or remove a custom role (manage-roles permission) |
+| `GET` / `PUT` | `/api/servers/:serverId/permission-overrides` | Read or configure category/channel overrides (manage-roles permission) |
 | `GET` | `/api/servers/:serverId/bans` | List banned members (moderator+) |
 | `POST` | `/api/servers/:serverId/invites` | Create invite (moderator+) |
 | `POST` | `/api/invites/:code/join` | Join with invite |
@@ -124,6 +128,8 @@ All application endpoints except health, `/api/auth/csrf`, registration, and log
 | `GET` | `/api/dms/:dmId/messages` | Read DM history |
 
 Socket.IO authenticates with the same session cookie. Events include `join_channel`, `leave_channel`, `join_voice`, `leave_voice`, `voice_signal`, `join_dm`, `send_message`, `send_dm`, `typing`, `users`, `new_message`, `new_dm_message`, and `message_deleted`. Client-supplied user IDs and usernames are ignored.
+
+New servers give members channel viewing, messaging, and voice access by default. Channel/category management is limited to moderators and above; custom roles and category/channel overrides can further tailor access.
 
 ## Tests and CI
 

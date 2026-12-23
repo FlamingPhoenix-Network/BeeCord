@@ -28,8 +28,8 @@ export default function ServerList({ servers: propServers, onCreate }) {
   }
 
   return (
-    <aside className="flex w-16 flex-shrink-0 flex-col border-r border-slate-800/80 bg-discord-sidebar">
-      <div className="flex flex-col items-center gap-3 border-b border-slate-800/80 px-2 py-3">
+    <aside className="relative z-20 flex w-[4.5rem] flex-shrink-0 flex-col border-r border-slate-800/80 bg-[#111318]">
+      <div className="flex flex-col items-center gap-3 border-b border-slate-800/70 px-2 py-4">
         <a
           href="#/"
           onClick={(e) => {
@@ -38,10 +38,10 @@ export default function ServerList({ servers: propServers, onCreate }) {
           }}
           className="flex items-center gap-2 group"
         >
-          <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-amber-300 to-bee-600 text-lg font-black text-slate-950 shadow-lg shadow-amber-950/20 transition-transform group-hover:scale-105">B</div>
+          <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-gradient-to-br from-amber-300 to-bee-600 text-lg font-black text-slate-950 shadow-lg shadow-amber-950/20 transition-all group-hover:rounded-xl">B</div>
         </a>
         <button
-          className="rounded-lg p-2 text-slate-400 transition-colors hover:bg-slate-800 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
+          className="flex h-10 w-10 items-center justify-center rounded-2xl border border-dashed border-slate-700 text-xl text-emerald-300 transition-all hover:rounded-xl hover:border-emerald-300 hover:bg-emerald-300/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
           onClick={() => onCreate()}
           title="Add a server"
           aria-label="Add a server"
@@ -57,23 +57,24 @@ export default function ServerList({ servers: propServers, onCreate }) {
             onClick={() => selectServer(server.id)}
             aria-current={selectedServerId === server.id ? "page" : undefined}
             title={server.name}
-            className={`group relative flex w-full items-center gap-3 rounded-xl px-2 py-2.5 text-left text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 lg:px-3 ${
+            className={`group relative flex w-full items-center justify-center rounded-xl py-1.5 text-left text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 ${
               selectedServerId === server.id
-                ? "bg-amber-400/10 text-amber-100"
-                : "text-slate-300 hover:bg-slate-800/80 hover:text-white"
+                ? "text-amber-100"
+                : "text-slate-300 hover:text-white"
             }`}
           >
-            {selectedServerId === server.id && <span className="absolute -left-2 h-7 w-1 rounded-r-full bg-amber-400" />}
-            <div className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-xs font-bold transition-colors ${
-              selectedServerId === server.id ? "bg-amber-400 text-slate-950" : "bg-slate-800 text-slate-300 group-hover:bg-slate-700"
+            {selectedServerId === server.id && <span className="absolute -left-2 h-8 w-1 rounded-r-full bg-amber-300" />}
+            <div className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl text-sm font-bold transition-all ${
+              selectedServerId === server.id
+                ? "rounded-xl bg-amber-300 text-slate-950 shadow-lg shadow-amber-950/20"
+                : "bg-[#252932] text-slate-300 group-hover:rounded-xl group-hover:bg-amber-300 group-hover:text-slate-950"
             }`}>
               {server.name.charAt(0).toUpperCase()}
             </div>
-
           </button>
         ))}
         {displayServers.length === 0 && (
-          <button type="button" onClick={onCreate} title="Create your first server" aria-label="Create your first server" className="mx-auto flex h-9 w-9 items-center justify-center rounded-xl border border-dashed border-slate-700 text-lg text-slate-400 transition-colors hover:border-amber-400 hover:bg-amber-400/10 hover:text-amber-200">+</button>
+          <button type="button" onClick={onCreate} title="Create your first server" aria-label="Create your first server" className="mx-auto flex h-11 w-11 items-center justify-center rounded-2xl border border-dashed border-slate-700 text-xl text-slate-400 transition-colors hover:border-amber-400 hover:bg-amber-400/10 hover:text-amber-200">+</button>
         )}
         {user.systemRole === "admin" && (
           <button
@@ -81,16 +82,16 @@ export default function ServerList({ servers: propServers, onCreate }) {
             aria-current={location.pathname === "/admin" ? "page" : undefined}
             title="System administration"
             onClick={() => navigate("/admin")}
-            className={`group relative flex w-full items-center gap-3 rounded-xl px-2 py-2.5 text-left text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 lg:px-3 ${
+            className={`group relative flex w-full items-center justify-center rounded-xl py-1.5 text-left text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 ${
               location.pathname === "/admin" ? "bg-amber-400/10 text-amber-100" : "text-slate-400 hover:bg-slate-800/80 hover:text-white"
             }`}
           >
-            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-slate-800 text-xs font-bold text-amber-300 group-hover:bg-slate-700">A</span>
+            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-[#252932] text-xs font-bold text-amber-300 transition-all group-hover:rounded-xl group-hover:bg-slate-700">A</span>
           </button>
         )}
       </nav>
 
-      <details className="relative border-t border-slate-800/80 p-2">
+      <details className="relative border-t border-slate-800/70 p-2">
         <summary aria-label="Account and invite options" className="flex h-10 cursor-pointer list-none items-center justify-center rounded-xl transition-colors hover:bg-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400">
           <span className="flex h-8 w-8 items-center justify-center rounded-full bg-amber-500 text-xs font-bold text-slate-950">
             {user.username.charAt(0).toUpperCase()}
