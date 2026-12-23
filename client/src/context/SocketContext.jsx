@@ -4,14 +4,14 @@ import { io } from "socket.io-client";
 const SocketContext = createContext(null);
 
 export function SocketProvider({ children }) {
-  const [socket, setSocket] = useState(null);
+  const url = import.meta.env.VITE_SOCKET_URL || "/";
+  const [socket, setSocket] = useState(() =>
+    io(url, { transports: ["websocket", "polling"] })
+  );
 
   useEffect(() => {
-    const url = import.meta.env.VITE_SOCKET_URL || "/";
-    const s = io(url, { transports: ["websocket", "polling"] });
-    setSocket(s);
-    return () => s.disconnect();
-  }, []);
+    return () => socket.disconnect();
+  }, [socket]);
 
   return (
     <SocketContext.Provider value={socket}>{children}</SocketContext.Provider>
