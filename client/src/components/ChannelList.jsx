@@ -1,7 +1,6 @@
 import { useApp } from "../context/AppContext";
 import { useSocket } from "../context/SocketContext";
-import { useLocation } from "react-router-dom";
-import { useEffect } from "react";
+import { useLocation, useEffect } from "../router";
 import { get } from "../api";
 
 export default function ChannelList() {

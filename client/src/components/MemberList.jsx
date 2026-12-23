@@ -1,7 +1,6 @@
 import { useApp } from "../context/AppContext";
 import { useSocket } from "../context/SocketContext";
-import { useEffect, useState } from "react";
-import { useLocation } from "react-router-dom";
+import { useLocation, useEffect, useState } from "../router";
 
 export default function MemberList() {
   const { servers, user } = useApp();
