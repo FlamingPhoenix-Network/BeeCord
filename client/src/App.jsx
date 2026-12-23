@@ -6,8 +6,7 @@ import ChatArea from "./components/ChatArea";
 import MemberList from "./components/MemberList";
 import DMList from "./components/DMList";
 import CreateServerModal from "./components/CreateServerModal";
-import { useLocation, useNavigate } from "react-router-dom";
-import { useEffect } from "react";
+import { useLocation, useNavigate, useEffect } from "./router";
 
 export default function App() {
   const { user, servers, loading, createServerOpen, setCreateServerOpen, setNavigateFn } = useApp();

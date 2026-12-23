@@ -1,10 +1,10 @@
 import { useApp } from "../context/AppContext";
 import { useSocket } from "../context/SocketContext";
-import { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
+import { useNavigate, useState } from "../router";
 
 export default function ServerList({ servers: propServers, onCreate }) {
   const { servers, selectServer, handleCreateServer } = useApp();
+  const navigate = useNavigate();
   const [name, setName] = useState("");
   const [desc, setDesc] = useState("");
 
@@ -13,10 +13,17 @@ export default function ServerList({ servers: propServers, onCreate }) {
   return (
     <aside className="w-16 lg:w-60 flex-shrink-0 border-r border-slate-800 bg-discord-sidebar flex flex-col">
       <div className="flex items-center justify-between px-4 py-3">
-        <Link to="/" className="flex items-center gap-2 group">
+        <a
+          href="#/"
+          onClick={(e) => {
+            e.preventDefault();
+            navigate("/");
+          }}
+          className="flex items-center gap-2 group"
+        >
           <div className="w-8 h-8 rounded-full bg-bee-500 flex items-center justify-center text-white font-bold text-lg group-hover:scale-110 transition-transform">B</div>
           <span className="text-xl font-bold font-bee hidden lg:block text-bee-400 group-hover:text-bee-300">BeeHex</span>
-        </Link>
+        </a>
         <button
           className="p-2 text-slate-400 hover:text-white hover:bg-slate-800 rounded-lg transition-colors"
           onClick={() => onCreate()}
