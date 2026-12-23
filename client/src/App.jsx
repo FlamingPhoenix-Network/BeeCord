@@ -1,16 +1,15 @@
 import { useApp } from "./context/AppContext";
-import { useSocket } from "./context/SocketContext";
 import ServerList from "./components/ServerList";
 import ChannelList from "./components/ChannelList";
 import ChatArea from "./components/ChatArea";
 import MemberList from "./components/MemberList";
 import DMList from "./components/DMList";
 import CreateServerModal from "./components/CreateServerModal";
-import { useLocation, useNavigate, useEffect } from "./router";
+import { useLocation, useNavigate, useEffect, useState } from "./router";
+import AuthPage from "./components/AuthPage";
 
 export default function App() {
-  const { user, servers, loading, createServerOpen, setCreateServerOpen, setNavigateFn } = useApp();
-  const socket = useSocket();
+  const { user, servers, loading, dataError, createServerOpen, setCreateServerOpen, setNavigateFn, joinInvite } = useApp();
   const location = useLocation();
   const navigate = useNavigate();
 
@@ -18,21 +17,12 @@ export default function App() {
     setNavigateFn(navigate);
   }, [navigate, setNavigateFn]);
 
-  // join socket + announce user when connected
-  useEffect(() => {
-    if (!socket) return;
-    socket.on("connect", () => {
-      socket.emit("join", { userId: user?.id, username: user?.username });
-    });
-    return () => socket.off("connect");
-  }, [socket, user]);
-
   if (loading) {
     return (
       <div className="h-screen w-screen flex items-center justify-center bg-discord-bg">
         <div className="flex flex-col items-center gap-3">
           <div className="w-10 h-10 rounded-full bg-bee-500 flex items-center justify-center text-white font-bold text-xl">B</div>
-          <div className="text-bee-400 font-semibold tracking-widest uppercase text-sm">BeeHex</div>
+          <div className="text-bee-400 font-semibold tracking-widest uppercase text-sm">BeeCord</div>
           <div className="h-3 w-24 bg-slate-800 rounded-full overflow-hidden">
             <div className="h-full w-full bg-bee-500 animate-pulse"></div>
           </div>
@@ -41,10 +31,16 @@ export default function App() {
     );
   }
 
+  if (!user) return <AuthPage />;
+
+  const inviteCode = location.pathname.match(/^\/invite\/([^/]+)/)?.[1];
+  if (inviteCode) return <InviteLanding code={inviteCode} onJoin={joinInvite} />;
+
   return (
     <div className="h-screen w-screen flex overflow-hidden">
       <ServerList servers={servers} onCreate={() => setCreateServerOpen(true)} />
       <div className="flex-1 flex flex-col overflow-hidden relative">
+        {dataError && <div role="alert" className="bg-red-900/40 px-4 py-2 text-sm text-red-200">{dataError}</div>}
         {location.pathname.startsWith("/dm/") ? (
           <DMList />
         ) : (
@@ -60,5 +56,35 @@ export default function App() {
         onClose={() => setCreateServerOpen(false)}
       />
     </div>
+  );
+}
+
+function InviteLanding({ code, onJoin }) {
+  const [error, setError] = useState("");
+  const [joining, setJoining] = useState(false);
+
+  async function handleJoin() {
+    setJoining(true);
+    setError("");
+    try {
+      await onJoin(code);
+    } catch (requestError) {
+      setError(requestError.message);
+    } finally {
+      setJoining(false);
+    }
+  }
+
+  return (
+    <main className="min-h-screen flex items-center justify-center bg-discord-bg px-4">
+      <section className="w-full max-w-md rounded-2xl border border-slate-700 bg-discord-sidebar p-7 text-center">
+        <h1 className="text-xl font-bold text-white">You’ve been invited</h1>
+        <p className="mt-2 text-sm text-slate-400">Join this BeeCord server using your account.</p>
+        {error && <p role="alert" className="mt-4 text-sm text-red-300">{error}</p>}
+        <button className="btn-primary mt-5 w-full py-2.5" onClick={handleJoin} disabled={joining}>
+          {joining ? "Joining…" : "Join server"}
+        </button>
+      </section>
+    </main>
   );
 }

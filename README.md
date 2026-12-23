@@ -1,164 +1,105 @@
-# BeeHex
+# BeeCord
 
-A Discord-inspired chat application 🐝 — real-time servers, text channels, and direct messages built with a Node.js/Express + Socket.io backend and a React + Vite + Tailwind frontend.
-
-## Preview
-
-| Servers + Channels | Live Chat | Direct Messages |
-|---|---|---|
-| ![Server list](https://via.placeholder.com/300x200?text=Server+List) | ![Chat area](https://via.placeholder.com/300x200?text=Chat+Area) | ![DM list](https://via.placeholder.com/300x200?text=DM+List) |
-
-> Replace the placeholder images above with real screenshots from `http://localhost:5174` once you've started the dev servers.
+A bee-themed real-time chat application with a React/Vite client and an Express, Socket.IO, and PostgreSQL backend.
 
 ## Features
 
-- **Servers** — Create and browse servers (e.g. "The Hive")
-- **Text channels** — Multiple channels per server with topics
-- **Real-time chat** — Socket.io powered messaging with typing indicators
-- **Direct messages** — 1:1 private conversations
-- **Online members** — Live presence roster
-- **Responsive UI** — Discord-like dark theme with bee-themed accents
-- **REST + WebSocket API** — REST for resources, Socket.io for real-time events
+- Email/password registration and login, session logout, and username updates
+- PostgreSQL persistence for users, servers, channels, messages, DMs, membership, invites, and bans
+- Private server membership, expiring invite links, and role-based permissions
+- Owner/admin/moderator roles, member kick/ban, and message deletion
+- Authenticated REST and Socket.IO, with identity derived from the server session
+- Online presence and typing indicators
 
-## Tech Stack
+## Run locally
 
-- **Backend:** Node.js, Express, Socket.io, UUID
-- **Frontend:** React 18, Vite, Tailwind CSS, React Router, Socket.io client
-- **Language:** JavaScript
+Docker Compose is the simplest complete setup. Copy `.env.example` to `.env`, replace both placeholder secrets with long random values, then:
 
-## Quick Start
+```bash
+docker compose up --build
+```
 
-### Prerequisites
-- Node.js 18+ and npm
+The app is served at `http://localhost:80`; PostgreSQL data is kept in the `beecord-postgres` volume. The server applies database migrations on startup.
 
-### Backend
+For manual development, start a PostgreSQL database and set `DATABASE_URL`, `SESSION_SECRET` (at least 32 characters), and `CORS_ORIGINS` before running the server:
+
 ```bash
 cd server
-npm install
-npm run dev        # http://localhost:4000
+npm ci
+DATABASE_URL=postgres://beecord:password@localhost:5432/beecord \
+SESSION_SECRET=use-a-random-secret-at-least-32-characters \
+CORS_ORIGINS=http://localhost:5173,http://localhost:5174 \
+npm run dev
 ```
 
-### Frontend
+In another terminal:
+
 ```bash
 cd client
-npm install
-npm run dev        # http://localhost:5174 (or 5173)
+npm ci
+npm run dev
 ```
 
-Open the frontend URL in your browser. The backend health check is at `http://localhost:4000/api/health`.
+The health endpoint is `http://localhost:4000/api/health`.
 
-### Environment variables
-Copy `client/.env.example` to `client/.env` and adjust the URLs if your backend is hosted elsewhere:
-- `VITE_API_URL` — base URL for REST fetch calls
-- `VITE_SOCKET_URL` — Socket.io server URL
-- `VITE_API_TARGET` — Vite dev proxy target (localhost in dev)
+## Configuration and deployment
 
-## Deployment
+Backend configuration:
 
-### Option 1: Docker (one command)
-Run the full stack locally or on any Docker host:
+- `DATABASE_URL` or `PGHOST`, `PGPORT`, `PGUSER`, `PGPASSWORD`, and `PGDATABASE`
+- `SESSION_SECRET` — required in production, at least 32 random characters
+- `CORS_ORIGINS` — comma-separated exact frontend origins, required in production
+- `NODE_ENV=production` — enable secure production cookies; use only behind HTTPS
+- `PORT` and `DB_POOL_SIZE` — optional
 
-```bash
-docker compose up --build
-```
+Client configuration:
 
-- Backend: `http://localhost:4000`
-- Frontend: `http://localhost:80`
+- `VITE_API_URL` — backend origin or API base ending in `/api`; defaults to the same-origin `/api` path
+- `VITE_SOCKET_URL` — Socket.IO origin; defaults to `VITE_API_URL` without `/api`
+- `VITE_API_TARGET` — Vite development proxy target
+- `VITE_BASE_PATH` — Vite deployment base (GitHub Pages defaults to `/BeeCord/`; Docker sets `/`)
 
-### Option 2: GitHub Pages (frontend) + hosted backend
-GitHub Pages can host the static frontend, but the Express + Socket.io backend needs a separate host (Render, Railway, Fly.io, etc.).
+Production requires HTTPS. Sessions use `HttpOnly`, `Secure`, `SameSite=None` cookies. Browsers may block third-party cookies when the frontend is on GitHub Pages and the API is on an unrelated domain; a custom frontend/API on the same site is recommended. For GitHub Pages, set the `BACKEND_URL` repository secret and configure the backend’s `CORS_ORIGINS` to the Pages site origin.
 
-1. Push to `main` — the **CI** workflow (`.github/workflows/ci.yml`) installs deps and builds the client.
-2. The **Pages** workflow (`.github/workflows/pages.yml`) builds and deploys `client/dist` to GitHub Pages.
-3. Set `VITE_API_TARGET` to your deployed backend URL in the Pages workflow (or via repository secrets) so the frontend calls the right API.
+This implementation does not include email verification or password-reset email delivery. Socket.IO presence and rate limiting use per-process memory and are not shared across replicas; use a shared adapter/store before horizontal scaling. Configure email recovery/verification before opening registration at scale. Use managed PostgreSQL backups and restrict database/network access in production.
 
-4. Add a repository secret named `BACKEND_URL` pointing to your deployed backend (e.g. `https://beehex-server.onrender.com`). Go to your repo **Settings → Secrets and variables → Actions → New repository secret**.
+## API
 
-### Option 3: GitHub Codespaces
-Open the repo in [GitHub Codespaces](https://github.com/codespaces) and run:
+All application endpoints except health, `/api/auth/csrf`, registration, and login require an authenticated session. Mutating requests require the session-bound `X-CSRF-Token` returned by `/api/auth/csrf`. The client API helper handles it automatically.
 
-```bash
-docker compose up --build
-```
-
-## API Reference
-
-### Servers
 | Method | Endpoint | Description |
 |---|---|---|
 | `GET` | `/api/health` | Health check |
-| `GET` | `/api/servers` | List all servers |
-| `POST` | `/api/servers` | Create a server (`name`, `description`, `ownerId`) |
-| `GET` | `/api/servers/:serverId/channels` | List channels in a server |
-| `POST` | `/api/servers/:serverId/channels` | Create a channel (`name`, `type`, `topic`) |
+| `GET` | `/api/auth/csrf` | Get a CSRF token |
+| `POST` | `/api/auth/register` | Register with `email`, `username`, `password` |
+| `POST` | `/api/auth/login` | Sign in with `email`, `password` |
+| `POST` | `/api/auth/logout` | Sign out |
+| `GET` | `/api/auth/me` | Get the current account |
+| `PATCH` | `/api/auth/profile` | Update username |
+| `GET` / `POST` | `/api/servers` | List joined servers / create server |
+| `GET` / `POST` | `/api/servers/:serverId/channels` | List channels / create channel (moderator+) |
+| `GET` | `/api/servers/:serverId/members` | List server members and roles |
+| `GET` | `/api/servers/:serverId/bans` | List banned members (moderator+) |
+| `POST` | `/api/servers/:serverId/invites` | Create invite (moderator+) |
+| `POST` | `/api/invites/:code/join` | Join with invite |
+| `PATCH` | `/api/servers/:serverId/members/:userId/role` | Set role (owner/admin) |
+| `DELETE` | `/api/servers/:serverId/members/:userId` | Kick member |
+| `POST` / `DELETE` | `/api/servers/:serverId/bans/:userId` | Ban / unban member |
+| `GET` | `/api/channels/:channelId/messages` | Read latest 100 messages |
+| `DELETE` | `/api/channels/:channelId/messages/:messageId` | Delete own message or moderate |
+| `GET` / `POST` | `/api/dms` | List DMs / create or retrieve a DM |
+| `GET` | `/api/dms/:dmId/messages` | Read DM history |
 
-### Channels & Messages
-| Method | Endpoint | Description |
-|---|---|---|
-| `GET` | `/api/channels/:channelId/messages` | Get messages in a channel |
+Socket.IO authenticates with the same session cookie. Events include `join_channel`, `join_dm`, `send_message`, `send_dm`, `typing`, `users`, `new_message`, `new_dm_message`, and `message_deleted`. Client-supplied user IDs and usernames are ignored.
 
-### Direct Messages
-| Method | Endpoint | Description |
-|---|---|---|
-| `GET` | `/api/dms/:userId` | List DMs for a user |
-| `POST` | `/api/dms` | Create a DM (`userId`, `otherUserId`) |
-| `GET` | `/api/dms/:dmId/messages` | Get messages in a DM |
+## Tests and CI
 
-### Socket.io Events
-- `join` — announce a connected user
-- `join_channel` / `leave_channel` — join a channel room
-- `send_message` — broadcast a channel message (`channelId`, `userId`, `username`, `content`)
-- `send_dm` — send a DM (`dmId`, `userId`, `username`, `content`)
-- `new_message` — received channel message
-- `new_dm_message` — received DM message
-- `typing` — typing indicator (`channelId`, `userId`, `username`)
-- `users` — online user list
+Server integration tests use PostgreSQL. Set `TEST_DATABASE_URL` to a dedicated, disposable test database, then run:
 
-## Project Structure
-
-```
-BeeHex/
-├── server/                 # Backend (Express + Socket.io)
-│   ├── index.js            # API routes + socket handlers
-│   ├── package.json
-│   ├── Dockerfile
-│   └── node_modules/       # (gitignored)
-├── client/                 # Frontend (React + Vite + Tailwind)
-│   ├── index.html
-│   ├── vite.config.js
-│   ├── tailwind.config.js
-│   ├── nginx.conf          # production nginx config
-│   ├── Dockerfile
-│   ├── .env.example
-│   ├── src/
-│   │   ├── main.jsx
-│   │   ├── App.jsx
-│   │   ├── index.css
-│   │   ├── api.js
-│   │   ├── context/        # AppContext, SocketContext
-│   │   └── components/     # ChatArea, Message, ChannelList, MemberList, DMList, CreateServerModal
-│   ├── package.json
-│   └── node_modules/       # (gitignored)
-├── .github/
-│   └── workflows/
-│       ├── ci.yml          # build on push/PR
-│       └── pages.yml       # deploy frontend to GitHub Pages
-├── docker-compose.yml      # one-command full stack
-├── .gitignore
-├── README.md
-└── LICENSE
+```bash
+cd server
+npm ci
+npm test
 ```
 
-## Screenshots
-
-To add real screenshots:
-
-1. Start both dev servers (`npm run dev` in `server/` and `client/`)
-2. Open the frontend URL in your browser
-3. Capture the server list, chat area, and DM list views
-4. Save them to `client/public/screenshots/` or `/artifacts/`
-5. Replace the `via.placeholder.com` URLs in this README with your image paths
-
-## License
-
-MIT
+CI provisions PostgreSQL, runs the server integration tests, and builds the client. GitHub Pages deploys the static frontend; the backend must be hosted separately.

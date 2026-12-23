@@ -1,19 +1,26 @@
 {
-  "name": "beehex-server",
+  "name": "beecord-server",
   "version": "1.0.0",
-  "description": "BeeHex backend - Discord inspired chat",
+  "description": "BeeCord backend - Discord inspired chat",
   "main": "index.js",
   "scripts": {
     "start": "node index.js",
-    "dev": "nodemon index.js"
+    "dev": "nodemon index.js",
+    "test": "node --test"
   },
   "dependencies": {
+    "bcryptjs": "^3.0.3",
+    "connect-pg-simple": "^10.0.0",
     "cors": "^2.8.5",
     "express": "^4.19.2",
-    "socket.io": "^4.7.5",
-    "uuid": "^9.0.1"
+    "express-rate-limit": "^8.7.6",
+    "express-session": "^1.19.0",
+    "pg": "^8.23.1",
+    "socket.io": "^4.7.5"
   },
   "devDependencies": {
-    "nodemon": "^3.1.0"
+    "nodemon": "^3.1.0",
+    "socket.io-client": "^4.8.4",
+    "supertest": "^7.3.2"
   }
 }

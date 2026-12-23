@@ -1,4 +1,4 @@
-export default function Message({ message, me }) {
+export default function Message({ message, me, canModerate = false, onDelete }) {
   const isOwn = message.userId === me;
   const time = message.createdAt ? relativeTime(new Date(message.createdAt)) : "";
 
@@ -21,12 +21,24 @@ export default function Message({ message, me }) {
         </div>
       )}
       <div className="flex flex-col min-w-0">
-        {!isOwn && (
-          <div className="flex items-baseline gap-2 mb-1">
-            <span className="text-sm font-semibold text-slate-200">{message.username}</span>
-            <span className="text-xs text-slate-500">{time}</span>
-          </div>
-        )}
+        <div className="flex items-baseline gap-2 mb-1">
+          {!isOwn && (
+            <>
+              <span className="text-sm font-semibold text-slate-200">{message.username}</span>
+              <span className="text-xs text-slate-500">{time}</span>
+            </>
+          )}
+          {onDelete && (isOwn || canModerate) && (
+            <button
+              type="button"
+              onClick={onDelete}
+              className="ml-auto text-xs text-slate-500 hover:text-red-300"
+              aria-label={`Delete message from ${message.username}`}
+            >
+              Delete
+            </button>
+          )}
+        </div>
         <div className={isOwn ? "text-right" : ""}>
           <div
             className={`inline-block rounded-xl px-3 py-2 text-sm whitespace-pre-wrap break-words max-w-full ${

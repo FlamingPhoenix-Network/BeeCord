@@ -1,5 +1,5 @@
-import { createContext, useContext, useState, useEffect } from "react";
-import { get, post } from "../api";
+import { createContext, useContext, useEffect, useState } from "react";
+import { ApiError, del, get, patch, post } from "../api";
 
 const AppContext = createContext(null);
 
@@ -11,73 +11,154 @@ export function AppProvider({ children }) {
   const [selectedChannelId, setSelectedChannelId] = useState(null);
   const [selectedDMId, setSelectedDMId] = useState(null);
   const [createServerOpen, setCreateServerOpen] = useState(false);
-  const [loading, setLoading] = useState(true);
+  const [authLoading, setAuthLoading] = useState(true);
+  const [dataLoading, setDataLoading] = useState(false);
+  const [authError, setAuthError] = useState("");
+  const [dataError, setDataError] = useState("");
   const [navigateFn, setNavigateFn] = useState(null);
 
   useEffect(() => {
-    init();
+    let active = true;
+    get("/auth/me")
+      .then(({ user: currentUser }) => {
+        if (active) setUser(currentUser);
+      })
+      .catch((error) => {
+        if (!active) return;
+        if (error instanceof ApiError && error.status === 401) {
+          setUser(null);
+        } else {
+          setAuthError(error.message);
+        }
+      })
+      .finally(() => {
+        if (active) setAuthLoading(false);
+      });
+    return () => {
+      active = false;
+    };
   }, []);
 
-  async function init() {
-    try {
-      const [srvList, dmList] = await Promise.all([
-        get("/api/servers"),
-        get("/api/dms/demo"),
-      ]);
-      setServers(srvList);
-      setDms(dmList);
-      setUser({ id: "demo", username: "beekeeper" });
-    } catch (e) {
-      console.error("init error:", e);
-      setUser({ id: "demo", username: "beekeeper" });
-    } finally {
-      setLoading(false);
+  useEffect(() => {
+    if (authLoading) return;
+    if (!user) {
+      setServers([]);
+      setChannels([]);
+      setDms([]);
+      setSelectedChannelId(null);
+      setSelectedDMId(null);
+      setDataLoading(false);
+      return;
     }
-  }
+
+    let active = true;
+    setDataLoading(true);
+    setDataError("");
+    Promise.all([get("/servers"), get("/dms")])
+      .then(([serverList, dmList]) => {
+        if (!active) return;
+        setServers(serverList);
+        setDms(dmList);
+      })
+      .catch((error) => {
+        if (active) setDataError(error.message);
+      })
+      .finally(() => {
+        if (active) setDataLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [authLoading, user]);
 
   function go(path) {
-    if (navigateFn) navigateFn(path);
+    navigateFn?.(path);
+  }
+
+  async function login(credentials) {
+    const result = await post("/auth/login", credentials);
+    setAuthError("");
+    setUser(result.user);
+  }
+
+  async function register(details) {
+    const result = await post("/auth/register", details);
+    setAuthError("");
+    setUser(result.user);
+  }
+
+  async function logout() {
+    await post("/auth/logout");
+    setUser(null);
+  }
+
+  async function updateProfile(profile) {
+    const result = await patch("/auth/profile", profile);
+    setUser(result.user);
+    return result.user;
+  }
+
+  async function refreshData() {
+    const [serverList, dmList] = await Promise.all([get("/servers"), get("/dms")]);
+    setServers(serverList);
+    setDms(dmList);
   }
 
   async function handleCreateServer({ name, description }) {
-    try {
-      const server = await post("/api/servers", {
-        name,
-        description,
-        ownerId: "demo",
-      });
-      setServers((prev) => [...prev, server]);
-      setCreateServerOpen(false);
-      go(`/servers/${server.id}`);
-    } catch (e) {
-      console.error("create server error:", e);
-      setCreateServerOpen(false);
-    }
+    const server = await post("/servers", { name, description });
+    setServers((previous) => [...previous, server]);
+    setCreateServerOpen(false);
+    go(`/servers/${server.id}`);
+    return server;
   }
 
   async function handleCreateChannel(serverId, { name, topic }) {
-    try {
-      const channel = await post(`/api/servers/${serverId}/channels`, {
-        name,
-        topic,
-      });
-      setChannels((prev) => [...prev, channel]);
-      setSelectedChannelId(channel.id);
-      go(`/servers/${serverId}`);
-    } catch (e) {
-      console.error("create channel error:", e);
-    }
+    const channel = await post(`/servers/${serverId}/channels`, { name, topic });
+    setChannels((previous) => [...previous, channel]);
+    setSelectedChannelId(channel.id);
+    go(`/servers/${serverId}`);
+    return channel;
   }
 
   async function handleCreateDM(otherUserId) {
-    try {
-      const dm = await post("/api/dms", { userId: "demo", otherUserId });
-      setDms((prev) => [...prev, dm]);
-      setSelectedDMId(dm.id);
-      go(`/dm/${dm.id}`);
-    } catch (e) {
-      console.error("create dm error:", e);
+    const dm = await post("/dms", { otherUserId });
+    setDms((previous) => previous.some((item) => item.id === dm.id) ? previous : [...previous, dm]);
+    setSelectedDMId(dm.id);
+    go(`/dm/${dm.id}`);
+    return dm;
+  }
+
+  async function createInvite(serverId) {
+    return post(`/servers/${serverId}/invites`, {});
+  }
+
+  async function joinInvite(code) {
+    const result = await post(`/invites/${encodeURIComponent(code)}/join`, {});
+    await refreshData();
+    setSelectedChannelId(null);
+    setSelectedDMId(null);
+    go(`/servers/${result.serverId}`);
+    return result;
+  }
+
+  async function removeMember(serverId, userId, ban = false) {
+    if (ban) {
+      await post(`/servers/${serverId}/bans/${userId}`, {});
+    } else {
+      await del(`/servers/${serverId}/members/${userId}`);
     }
+  }
+
+  async function updateMemberRole(serverId, userId, role) {
+    return patch(`/servers/${serverId}/members/${userId}/role`, { role });
+  }
+
+  async function getServerBans(serverId) {
+    return get(`/servers/${serverId}/bans`);
+  }
+
+  async function unbanMember(serverId, userId) {
+    return del(`/servers/${serverId}/bans/${userId}`);
   }
 
   const value = {
@@ -89,15 +170,28 @@ export function AppProvider({ children }) {
     setSelectedChannelId,
     selectedDMId,
     setSelectedDMId,
-    loading,
+    loading: authLoading || Boolean(user && dataLoading),
+    authError,
+    dataError,
     createServerOpen,
     setCreateServerOpen,
     setNavigateFn,
     setChannels,
     setDms,
+    login,
+    register,
+    logout,
+    updateProfile,
+    refreshData,
     handleCreateServer,
     handleCreateChannel,
     handleCreateDM,
+    createInvite,
+    joinInvite,
+    removeMember,
+    updateMemberRole,
+    getServerBans,
+    unbanMember,
     selectServer: (id) => {
       setSelectedChannelId(null);
       setSelectedDMId(null);
@@ -114,30 +208,7 @@ export function AppProvider({ children }) {
 }
 
 export function useApp() {
-  const ctx = useContext(AppContext);
-  if (!ctx) {
-    // Return safe defaults instead of throwing
-    return {
-      user: null,
-      servers: [],
-      channels: [],
-      dms: [],
-      selectedChannelId: null,
-      setSelectedChannelId: () => {},
-      selectedDMId: null,
-      setSelectedDMId: () => {},
-      loading: true,
-      createServerOpen: false,
-      setCreateServerOpen: () => {},
-      setNavigateFn: () => {},
-      setChannels: () => {},
-      setDms: () => {},
-      handleCreateServer: () => {},
-      handleCreateChannel: () => {},
-      handleCreateDM: () => {},
-      selectServer: () => {},
-      selectDM: () => {},
-    };
-  }
-  return ctx;
+  const context = useContext(AppContext);
+  if (!context) throw new Error("useApp must be used within AppProvider");
+  return context;
 }

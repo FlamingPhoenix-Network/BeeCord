@@ -6,6 +6,7 @@ export default function CreateServerModal({ open, onClose }) {
   const [name, setName] = useState("");
   const [desc, setDesc] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState("");
 
   if (!open) return null;
 
@@ -48,16 +49,23 @@ export default function CreateServerModal({ open, onClose }) {
             Cancel
           </button>
           <button
-            onClick={(e) => {
-              e.preventDefault();
+            onClick={async () => {
               setSubmitting(true);
-              handleCreateServer({ name, description: desc }).finally(() => setSubmitting(false));
+              setError("");
+              try {
+                await handleCreateServer({ name, description: desc });
+              } catch (requestError) {
+                setError(requestError.message);
+              } finally {
+                setSubmitting(false);
+              }
             }}
             disabled={!name.trim() || submitting}
             className="btn-primary px-4 py-2"
           >
             {submitting ? "Creating…" : "Create server"}
           </button>
+          {error && <p role="alert" className="self-center text-sm text-red-300">{error}</p>}
         </div>
       </div>
     </div>

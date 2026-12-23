@@ -11,11 +11,11 @@ ReactDOM.createRoot(document.getElementById("root")).render(
   <React.StrictMode>
     <Router>
       <ErrorBoundary>
-        <SocketProvider>
-          <AppProvider>
+        <AppProvider>
+          <SocketProvider>
             <App />
-          </AppProvider>
-        </SocketProvider>
+          </SocketProvider>
+        </AppProvider>
       </ErrorBoundary>
     </Router>
   </React.StrictMode>

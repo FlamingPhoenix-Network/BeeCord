@@ -3,16 +3,28 @@ import { useSocket } from "../context/SocketContext";
 import { useEffect, useState } from "react";
 
 export default function DMList() {
-  const { dms, setSelectedDMId, selectDM, user, servers, handleCreateDM } = useApp();
+  const { dms, selectDM, user, handleCreateDM } = useApp();
   const socket = useSocket();
   const [onlineUsers, setOnlineUsers] = useState([]);
+  const [error, setError] = useState("");
+
+  async function startDM(userId) {
+    setError("");
+    try {
+      await handleCreateDM(userId);
+    } catch (requestError) {
+      setError(requestError.message);
+    }
+  }
 
   useEffect(() => {
     if (!socket) return;
-    socket.on("users", (list) => {
+    const handleUsers = (list) => {
       setOnlineUsers(list.filter((u) => u.id !== (user?.id || "demo")));
-    });
-    return () => socket.off("users");
+    };
+    socket.on("users", handleUsers);
+    if (socket.connected) socket.emit("get_presence");
+    return () => socket.off("users", handleUsers);
   }, [socket, user]);
 
   const me = user?.id || "demo";
@@ -60,11 +72,12 @@ export default function DMList() {
 
       <div className="px-4 py-3 border-b border-slate-800">
         <div className="text-[10px] text-slate-500 uppercase tracking-wider font-semibold mb-3">ONLINE FRIENDS</div>
+        {error && <p role="alert" className="mb-2 text-xs text-red-300">{error}</p>}
         <div className="space-y-1">
           {onlineUsers.map((u) => (
             <button
               key={u.id}
-              onClick={() => handleCreateDM(u.id)}
+              onClick={() => startDM(u.id)}
               className="flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm transition-colors hover:bg-slate-800/50"
             >
               <div className="w-8 h-8 rounded-full bg-slate-700 flex items-center justify-center text-xs font-semibold shrink-0">

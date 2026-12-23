@@ -1,30 +1,69 @@
-version: "3.8"
-
 services:
-  beehex-server:
+  beecord-db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: beecord
+      POSTGRES_USER: ${POSTGRES_USER:-beecord}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in a root .env file}
+    volumes:
+      - beecord-postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d beecord"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - beecord
+
+  beecord-server:
     build:
       context: .
       dockerfile: server/Dockerfile
     ports:
       - "4000:4000"
     environment:
-      - PORT=4000
+      PORT: 4000
+      NODE_ENV: ${NODE_ENV:-development}
+      PGHOST: beecord-db
+      PGPORT: 5432
+      PGUSER: ${POSTGRES_USER:-beecord}
+      PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in a root .env file}
+      PGDATABASE: beecord
+      SESSION_SECRET: ${SESSION_SECRET:?Set SESSION_SECRET in a root .env file}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost,http://localhost:5173,http://localhost:5174}
+    depends_on:
+      beecord-db:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:4000/api/health').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
     networks:
-      - beehex
+      - beecord
 
-  beehex-client:
+  beecord-client:
     build:
       context: .
       dockerfile: client/Dockerfile
       args:
-        - VITE_API_TARGET=http://beehex-server:4000
+        - VITE_API_TARGET=http://beecord-server:4000
     ports:
       - "80:80"
     depends_on:
-      - beehex-server
+      beecord-server:
+        condition: service_healthy
     networks:
-      - beehex
+      - beecord
 
 networks:
-  beehex:
+  beecord:
     driver: bridge
+
+volumes:
+  beecord-postgres:

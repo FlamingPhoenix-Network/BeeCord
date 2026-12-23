@@ -1,29 +1,25 @@
 import { createContext, useContext, useEffect, useState } from "react";
 import { io } from "socket.io-client";
+import { useApp } from "./AppContext";
 
 const SocketContext = createContext(null);
 
-const mockSocket = {
-  on: () => {},
-  off: () => {},
-  emit: () => {},
-  disconnect: () => {},
-};
-
 export function SocketProvider({ children }) {
-  const url = import.meta.env.VITE_SOCKET_URL || "/";
-  const [socket, setSocket] = useState(() => {
-    try {
-      return io(url, { transports: ["websocket", "polling"] });
-    } catch (e) {
-      console.error("Failed to create socket:", e);
-      return mockSocket;
-    }
-  });
+  const { user } = useApp();
+  const apiUrl = (import.meta.env.VITE_API_URL || "").replace(/\/api\/?$/, "");
+  const url = import.meta.env.VITE_SOCKET_URL || apiUrl || "/";
+  const [socket] = useState(() => io(url, {
+    transports: ["websocket", "polling"],
+    withCredentials: true,
+    autoConnect: false,
+  }));
 
   useEffect(() => {
-    return () => socket?.disconnect();
-  }, [socket]);
+    if (user) socket.connect();
+    else socket.disconnect();
+  }, [socket, user]);
+
+  useEffect(() => () => socket.disconnect(), [socket]);
 
   return (
     <SocketContext.Provider value={socket}>{children}</SocketContext.Provider>
@@ -32,6 +28,6 @@ export function SocketProvider({ children }) {
 
 export function useSocket() {
   const ctx = useContext(SocketContext);
-  if (!ctx) return mockSocket;
+  if (!ctx) throw new Error("useSocket must be used within SocketProvider");
   return ctx;
 }

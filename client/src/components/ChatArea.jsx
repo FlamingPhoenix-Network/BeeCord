@@ -1,18 +1,17 @@
 import { useApp } from "../context/AppContext";
 import { useSocket } from "../context/SocketContext";
 import { useLocation, useEffect, useState, useRef } from "../router";
-import { get, post } from "../api";
+import { del, get } from "../api";
 import Message from "./Message";
 
 export default function ChatArea() {
   const {
     user,
+    servers,
     channels,
     dms,
     selectedChannelId,
     selectedDMId,
-    setSelectedChannelId,
-    handleCreateDM,
   } = useApp();
   const socket = useSocket();
   const location = useLocation();
@@ -21,9 +20,13 @@ export default function ChatArea() {
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
   const [typingUsers, setTypingUsers] = useState([]);
+  const [sendError, setSendError] = useState("");
   const messagesEndRef = useRef(null);
 
   const isDM = location.pathname.startsWith("/dm/");
+  const serverId = location.pathname.match(/^\/servers\/([^/]+)/)?.[1];
+  const server = servers.find((item) => item.id === serverId);
+  const canModerate = ["owner", "admin", "moderator"].includes(server?.currentRole);
   const activeChannel = channels.find((c) => c.id === selectedChannelId);
   const activeDM = dms.find((d) => d.id === selectedDMId);
 
@@ -35,7 +38,7 @@ export default function ChatArea() {
           const list = await get(`/api/dms/${selectedDMId}/messages`);
           setMessages(list);
         } catch (e) {
-          console.error(e);
+          setSendError(e.message);
         }
       })();
     } else {
@@ -48,7 +51,7 @@ export default function ChatArea() {
           const list = await get(`/api/channels/${selectedChannelId}/messages`);
           setMessages(list);
         } catch (e) {
-          console.error(e);
+          setSendError(e.message);
         }
       })();
     }
@@ -57,17 +60,22 @@ export default function ChatArea() {
   // socket listeners
   useEffect(() => {
     if (!socket) return;
-    socket.on("new_message", (msg) => {
+    const handleNewMessage = (msg) => {
       if (!isDM && msg.channelId === selectedChannelId) {
         setMessages((prev) => [...prev, msg]);
       }
-    });
-    socket.on("new_dm_message", ({ dmId, message }) => {
+    };
+    const handleNewDMMessage = ({ dmId, message }) => {
       if (isDM && dmId === selectedDMId) {
         setMessages((prev) => [...prev, message]);
       }
-    });
-    socket.on("typing", ({ channelId, userId, username }) => {
+    };
+    const handleDeletedMessage = ({ channelId, messageId }) => {
+      if (channelId === selectedChannelId) {
+        setMessages((previous) => previous.filter((message) => message.id !== messageId));
+      }
+    };
+    const handleTypingEvent = ({ channelId, userId, username }) => {
       if (!isDM && channelId === selectedChannelId && userId !== user?.id) {
         setTypingUsers((prev) => {
           const next = prev.filter((u) => u.userId !== userId);
@@ -78,11 +86,23 @@ export default function ChatArea() {
           setTypingUsers((prev) => prev.filter((u) => u.userId !== userId));
         }, 2000);
       }
-    });
+    };
+    const joinConversation = () => {
+      if (isDM && selectedDMId) socket.emit("join_dm", selectedDMId);
+      if (!isDM && selectedChannelId) socket.emit("join_channel", selectedChannelId);
+    };
+    socket.on("new_message", handleNewMessage);
+    socket.on("new_dm_message", handleNewDMMessage);
+    socket.on("message_deleted", handleDeletedMessage);
+    socket.on("typing", handleTypingEvent);
+    socket.on("connect", joinConversation);
+    if (socket.connected) joinConversation();
     return () => {
-      socket.off("new_message");
-      socket.off("new_dm_message");
-      socket.off("typing");
+      socket.off("new_message", handleNewMessage);
+      socket.off("new_dm_message", handleNewDMMessage);
+      socket.off("message_deleted", handleDeletedMessage);
+      socket.off("typing", handleTypingEvent);
+      socket.off("connect", joinConversation);
     };
   }, [socket, isDM, selectedChannelId, selectedDMId, user]);
 
@@ -93,33 +113,40 @@ export default function ChatArea() {
   async function handleSend(e) {
     e.preventDefault();
     if (!input.trim()) return;
+    setSendError("");
     setSending(true);
+    let sent = false;
     try {
       if (isDM) {
         if (!selectedDMId) return;
-        const me = user?.id || "demo";
-        const other = activeDM?.userIds.find((id) => id !== me);
-        if (!other) {
-          await handleCreateDM(other);
-          return;
-        }
-        socket.emit("send_dm", {
+        if (!activeDM) throw new Error("This conversation is unavailable");
+        const result = await socket.timeout(5000).emitWithAck("send_dm", {
           dmId: selectedDMId,
-          userId: me,
-          username: user?.username || "beekeeper",
           content: input,
         });
+        if (result?.error) throw new Error(result.error);
       } else {
-        socket.emit("send_message", {
+        if (!selectedChannelId) throw new Error("Select a channel before sending a message");
+        const result = await socket.timeout(5000).emitWithAck("send_message", {
           channelId: selectedChannelId,
-          userId: user?.id || "demo",
-          username: user?.username || "beekeeper",
           content: input,
         });
+        if (result?.error) throw new Error(result.error);
       }
+      sent = true;
+    } catch (error) {
+      setSendError(error.message);
     } finally {
-      setInput("");
+      if (sent) setInput("");
       setSending(false);
+    }
+  }
+
+  async function handleDeleteMessage(message) {
+    try {
+      await del(`/channels/${selectedChannelId}/messages/${message.id}`);
+    } catch (error) {
+      setSendError(error.message);
     }
   }
 
@@ -127,8 +154,6 @@ export default function ChatArea() {
     if (!isDM && selectedChannelId && socket) {
       socket.emit("typing", {
         channelId: selectedChannelId,
-        userId: user?.id || "demo",
-        username: user?.username || "beekeeper",
       });
     }
   }
@@ -173,7 +198,6 @@ export default function ChatArea() {
     );
   }
 
-  const me = user?.id || "demo";
   const title = isDM ? "Direct Message" : activeChannel?.name || "Channel";
 
   return (
@@ -202,7 +226,13 @@ export default function ChatArea() {
 
       <div className="flex-1 overflow-y-auto p-4 md:p-6 space-y-3" id="chat-scroll">
         {messages.map((msg) => (
-          <Message key={msg.id} message={msg} me={user?.id || "demo"} />
+          <Message
+            key={msg.id}
+            message={msg}
+            me={user.id}
+            canModerate={canModerate}
+            onDelete={!isDM ? () => handleDeleteMessage(msg) : undefined}
+          />
         ))}
         {typingUsers.length > 0 && (
           <div className="flex items-center gap-1 text-xs text-slate-400 italic">
@@ -213,6 +243,7 @@ export default function ChatArea() {
       </div>
 
       <div className="border-t border-slate-800 bg-slate-900/80 backdrop-blur p-3">
+        {sendError && <p role="alert" className="mx-auto mb-2 max-w-3xl text-sm text-red-300">{sendError}</p>}
         <form onSubmit={handleSend} className="max-w-3xl mx-auto flex gap-3">
           <div className="relative flex-1">
             <input

@@ -31,9 +31,9 @@ jobs:
         working-directory: ./client
         env:
           # Set BACKEND_URL as a repository secret (Settings → Secrets → Actions)
-          VITE_API_URL: ${{ secrets.BACKEND_URL || 'https://api.beehex.example.com' }}
-          VITE_SOCKET_URL: ${{ secrets.BACKEND_URL || 'https://api.beehex.example.com' }}
-          VITE_API_TARGET: ${{ secrets.BACKEND_URL || 'https://api.beehex.example.com' }}
+          VITE_API_URL: ${{ secrets.BACKEND_URL || 'https://api.beecord.example.com' }}
+          VITE_SOCKET_URL: ${{ secrets.BACKEND_URL || 'https://api.beecord.example.com' }}
+          VITE_API_TARGET: ${{ secrets.BACKEND_URL || 'https://api.beecord.example.com' }}
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
