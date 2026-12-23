@@ -1,6 +1,6 @@
 import { useApp } from "../context/AppContext";
 import { useSocket } from "../context/SocketContext";
-import { useLocation, useParams } from "react-router-dom";
+import { useLocation } from "react-router-dom";
 import { useEffect, useState, useRef } from "react";
 import { get, post } from "../api";
 import Message from "./Message";
@@ -17,7 +17,6 @@ export default function ChatArea() {
   } = useApp();
   const socket = useSocket();
   const location = useLocation();
-  const { serverId } = useParams();
 
   const [messages, setMessages] = useState([]);
   const [input, setInput] = useState("");

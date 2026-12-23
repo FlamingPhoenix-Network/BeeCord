@@ -1,6 +1,6 @@
 import { useApp } from "../context/AppContext";
 import { useSocket } from "../context/SocketContext";
-import { useLocation, useParams } from "react-router-dom";
+import { useLocation } from "react-router-dom";
 import { useEffect } from "react";
 import { get } from "../api";
 
@@ -12,11 +12,10 @@ export default function ChannelList() {
     setSelectedChannelId,
   } = useApp();
   const socket = useSocket();
-  const { serverId } = useParams();
   const location = useLocation();
 
   const inDM = location.pathname.startsWith("/dm/");
-  const sid = serverId;
+  const sid = location.pathname.match(/^\/servers\/([^/]+)/)?.[1];
 
   useEffect(() => {
     if (!sid) return;
