@@ -30,12 +30,12 @@ jobs:
         run: npm run build
         working-directory: ./client
         env:
-          # Add a repository secret named BACKEND_URL with your deployed backend URL
+          # Set BACKEND_URL as a repository secret (Settings → Secrets → Actions)
           VITE_API_URL: ${{ secrets.BACKEND_URL || 'https://api.beehex.example.com' }}
           VITE_SOCKET_URL: ${{ secrets.BACKEND_URL || 'https://api.beehex.example.com' }}
           VITE_API_TARGET: ${{ secrets.BACKEND_URL || 'https://api.beehex.example.com' }}
 
-      - name: Upload artifact
+      - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
         with:
           path: ./client/dist
