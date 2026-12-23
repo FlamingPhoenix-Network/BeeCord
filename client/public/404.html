@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<html>
+  <head>
+    <title>BeeHex</title>
+    <meta charset="utf-8" />
+    <script type="text/javascript">
+      // SPA fallback for GitHub Pages: redirect any 404 route to index.html
+      // preserving the original path so React Router can render it.
+      var path = window.location.pathname;
+      var redirect = "index.html";
+      if (path) {
+        redirect += "?__spa_redirect=" + encodeURIComponent(path);
+      }
+      window.location.replace(redirect);
+    </script>
+  </head>
+  <body>
+    Redirecting...
+  </body>
+</html>
