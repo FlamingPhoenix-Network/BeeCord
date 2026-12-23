@@ -50,6 +50,15 @@ async function postWithCsrf(agent, path, body, status = 200) {
     .expect(status);
 }
 
+async function patchWithCsrf(agent, path, body, status = 200) {
+  const csrfToken = await getCsrf(agent);
+  return agent
+    .patch(path)
+    .set("X-CSRF-Token", csrfToken)
+    .send(body)
+    .expect(status);
+}
+
 async function deleteWithCsrf(agent, path, status = 200) {
   const csrfToken = await getCsrf(agent);
   return agent
@@ -134,6 +143,9 @@ after(async () => {
 
 test("registration creates a session and protected routes reject anonymous access", async () => {
   assert.equal(firstAccount.user.username, firstUsername);
+  assert.equal(firstAccount.user.systemRole, "admin");
+  assert(firstAccount.user.badges.some((badge) => badge.key === "system_administrator"));
+  assert.equal(secondAccount.user.systemRole, "user");
   await supertest(app).get("/api/auth/me").expect(401);
   await firstAgent.get("/api/auth/me").expect(200, {
     user: firstAccount.user,
@@ -148,6 +160,90 @@ test("registration creates a session and protected routes reject anonymous acces
     .expect(200);
   assert.equal(loginResponse.body.user.id, firstAccount.user.id);
   await loginAgent.get("/api/auth/me").expect(200);
+});
+
+test("profile fields are editable and public profiles do not expose email addresses", async () => {
+  const server = await postWithCsrf(firstAgent, "/api/servers", {
+    name: "Profile Test Hive",
+    description: "Profile socket test",
+  }, 201);
+  const channels = await firstAgent.get(`/api/servers/${server.body.id}/channels`).expect(200);
+  const socket = await connectAuthenticatedSocket(firstAccount.cookie);
+  try {
+    await emitAck(socket, "join_channel", channels.body[0].id);
+    const update = await patchWithCsrf(firstAgent, "/api/auth/profile", {
+      username: firstUsername,
+      displayName: "Honey Bee",
+      aboutMe: "Building a better hive.",
+      customStatus: "Buzzing along",
+      avatarUrl: "https://images.example.test/avatar.png",
+      bannerUrl: "https://images.example.test/banner.png",
+    });
+    assert.equal(update.body.user.displayName, "Honey Bee");
+    assert.equal(update.body.user.aboutMe, "Building a better hive.");
+    assert.equal(update.body.user.avatarUrl, "https://images.example.test/avatar.png");
+    assert(update.body.user.badges.some((badge) => badge.key === "system_administrator"));
+
+    const sent = await emitAck(socket, "send_message", {
+      channelId: channels.body[0].id,
+      content: "Profile changed",
+    });
+    assert.equal(sent.message.displayName, "Honey Bee");
+    assert.equal(sent.message.avatarUrl, "https://images.example.test/avatar.png");
+
+    const profile = await secondAgent.get(`/api/users/${firstAccount.user.id}/profile`).expect(200);
+    assert.equal(profile.body.user.displayName, "Honey Bee");
+    assert.equal(profile.body.user.customStatus, "Buzzing along");
+    assert.equal("email" in profile.body.user, false);
+
+    await patchWithCsrf(firstAgent, "/api/auth/profile", {
+      username: firstUsername,
+      displayName: "Honey Bee",
+      avatarUrl: "http://insecure.example.test/avatar.png",
+    }, 400);
+  } finally {
+    socket.close();
+  }
+});
+
+test("first account has system administration and can moderate users and badges", async () => {
+  await secondAgent.get("/api/admin/users").expect(403);
+  await postWithCsrf(secondAgent, `/api/admin/users/${firstAccount.user.id}/badges`, {
+    badgeKey: "community_helper",
+  }, 403);
+  const initialUsers = await firstAgent.get("/api/admin/users").expect(200);
+  assert(initialUsers.body.some((account) => account.id === firstAccount.user.id && account.systemRole === "admin"));
+  await postWithCsrf(firstAgent, `/api/admin/users/${firstAccount.user.id}/ban`, {}, 400);
+  await deleteWithCsrf(firstAgent, `/api/admin/users/${firstAccount.user.id}/badges/system_administrator`, 403);
+
+  const secondServer = await postWithCsrf(secondAgent, "/api/servers", {
+    name: "Another Hive",
+    description: "Owned by a regular account",
+  }, 201);
+  const adminServers = await firstAgent.get("/api/servers").expect(200);
+  assert(adminServers.body.some((server) => server.id === secondServer.body.id));
+  await firstAgent.get(`/api/servers/${secondServer.body.id}/channels`).expect(200);
+
+  await postWithCsrf(firstAgent, `/api/admin/users/${secondAccount.user.id}/badges`, {
+    badgeKey: "community_helper",
+  });
+  const secondProfile = await firstAgent.get(`/api/users/${secondAccount.user.id}/profile`).expect(200);
+  assert(secondProfile.body.user.badges.some((badge) => badge.key === "community_helper"));
+  await deleteWithCsrf(firstAgent, `/api/admin/users/${secondAccount.user.id}/badges/community_helper`);
+
+  await postWithCsrf(firstAgent, `/api/admin/users/${secondAccount.user.id}/ban`, {
+    reason: "Integration test",
+  });
+  await secondAgent.get("/api/auth/me").expect(403);
+  const bannedLogin = supertest.agent(app);
+  const loginCsrf = await getCsrf(bannedLogin);
+  await bannedLogin
+    .post("/api/auth/login")
+    .set("X-CSRF-Token", loginCsrf)
+    .send({ email: secondAccount.user.email, password: "A-long-test-password-2026" })
+    .expect(403);
+  await deleteWithCsrf(firstAgent, `/api/admin/users/${secondAccount.user.id}/ban`);
+  await secondAgent.get("/api/auth/me").expect(200);
 });
 
 test("registration rejects invalid CSRF and duplicate credentials", async () => {

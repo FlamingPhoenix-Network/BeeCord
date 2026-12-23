@@ -5,9 +5,11 @@ A bee-themed real-time chat application with a React/Vite client and an Express,
 ## Features
 
 - Email/password registration and login, session logout, and username updates
+- Editable profiles with display names, bios, statuses, image URLs, and community badges
 - PostgreSQL persistence for users, servers, channels, messages, DMs, membership, invites, and bans
 - Private server membership, expiring invite links, and role-based permissions
 - Owner/admin/moderator roles, member kick/ban, and message deletion
+- First-account system administrator bootstrap, global account moderation, and badge management
 - Authenticated REST and Socket.IO, with identity derived from the server session
 - Online presence and typing indicators
 
@@ -20,6 +22,10 @@ docker compose up --build
 ```
 
 The app is served at `http://localhost:80`; PostgreSQL data is kept in the `beecord-postgres` volume. The server applies database migrations on startup.
+
+The first account on a new database becomes the System Administrator. The profile migration also promotes the earliest existing account once. Create the intended owner account before opening registration publicly; that account can manage users and badges and moderate across servers.
+
+The Docker Nginx frontend serves `500.html` for internal server errors and `down.html` for gateway or service-unavailable errors. Both pages are standalone static files and are included in the client build.
 
 For manual development, start a PostgreSQL database and set `DATABASE_URL`, `SESSION_SECRET` (at least 32 characters), and `CORS_ORIGINS` before running the server:
 
@@ -61,6 +67,17 @@ Client configuration:
 
 Production requires HTTPS. Sessions use `HttpOnly`, `Secure`, `SameSite=None` cookies. Browsers may block third-party cookies when the frontend is on GitHub Pages and the API is on an unrelated domain; a custom frontend/API on the same site is recommended. For GitHub Pages, set the `BACKEND_URL` repository secret and configure the backend’s `CORS_ORIGINS` to the Pages site origin.
 
+### Deploy the backend on Render
+
+For a native Node web service, set the root directory to `server`, the build command to `npm ci`, and the start command to `npm start`. Create a Render PostgreSQL database and set these web-service environment variables:
+
+- `DATABASE_URL` — the database's Internal Database URL from Render
+- `SESSION_SECRET` — generate a private random value locally with `node -e "console.log(require('node:crypto').randomBytes(48).toString('base64'))"`, then paste its output here. It must be at least 32 characters; do not commit it or put it in client-side variables.
+- `CORS_ORIGINS` — the exact frontend origin(s), comma-separated, without paths or trailing slashes. For this repository's GitHub Pages site, use `https://flamingphoenix-network.github.io`.
+- `NODE_ENV` — `production`
+
+Render provides `PORT` automatically. The server applies its database migrations at startup. If startup still fails, check the Render service logs for missing database settings or migration/connection errors.
+
 This implementation does not include email verification or password-reset email delivery. Socket.IO presence and rate limiting use per-process memory and are not shared across replicas; use a shared adapter/store before horizontal scaling. Configure email recovery/verification before opening registration at scale. Use managed PostgreSQL backups and restrict database/network access in production.
 
 ## API
@@ -75,7 +92,13 @@ All application endpoints except health, `/api/auth/csrf`, registration, and log
 | `POST` | `/api/auth/login` | Sign in with `email`, `password` |
 | `POST` | `/api/auth/logout` | Sign out |
 | `GET` | `/api/auth/me` | Get the current account |
-| `PATCH` | `/api/auth/profile` | Update username |
+| `PATCH` | `/api/auth/profile` | Update username, display name, bio, status, and profile image URLs |
+| `GET` | `/api/users/:userId/profile` | View a public profile and badges |
+| `GET` | `/api/admin/users` | List accounts (system admin) |
+| `GET` | `/api/admin/badges` | List awardable badges (system admin) |
+| `POST` | `/api/admin/users/:userId/badges` | Award a badge (system admin) |
+| `DELETE` | `/api/admin/users/:userId/badges/:badgeKey` | Revoke a badge (system admin) |
+| `POST` / `DELETE` | `/api/admin/users/:userId/ban` | Suspend or restore an account (system admin) |
 | `GET` / `POST` | `/api/servers` | List joined servers / create server |
 | `GET` / `POST` | `/api/servers/:serverId/channels` | List channels / create channel (moderator+) |
 | `GET` | `/api/servers/:serverId/members` | List server members and roles |

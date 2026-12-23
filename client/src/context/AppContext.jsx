@@ -16,6 +16,7 @@ export function AppProvider({ children }) {
   const [authError, setAuthError] = useState("");
   const [dataError, setDataError] = useState("");
   const [navigateFn, setNavigateFn] = useState(null);
+  const [profileUserId, setProfileUserId] = useState(null);
 
   useEffect(() => {
     let active = true;
@@ -98,6 +99,32 @@ export function AppProvider({ children }) {
     return result.user;
   }
 
+  async function getProfile(userId) {
+    const result = await get(`/users/${userId}/profile`);
+    return result.user;
+  }
+
+  async function getAdminUsers() {
+    return get("/admin/users");
+  }
+
+  async function getAdminBadges() {
+    return get("/admin/badges");
+  }
+
+  async function awardBadge(userId, badgeKey) {
+    return post(`/admin/users/${userId}/badges`, { badgeKey });
+  }
+
+  async function revokeBadge(userId, badgeKey) {
+    return del(`/admin/users/${userId}/badges/${encodeURIComponent(badgeKey)}`);
+  }
+
+  async function setUserSuspension(userId, suspended) {
+    if (suspended) return post(`/admin/users/${userId}/ban`, {});
+    return del(`/admin/users/${userId}/ban`);
+  }
+
   async function refreshData() {
     const [serverList, dmList] = await Promise.all([get("/servers"), get("/dms")]);
     setServers(serverList);
@@ -173,6 +200,8 @@ export function AppProvider({ children }) {
     loading: authLoading || Boolean(user && dataLoading),
     authError,
     dataError,
+    profileUserId,
+    setProfileUserId,
     createServerOpen,
     setCreateServerOpen,
     setNavigateFn,
@@ -182,6 +211,12 @@ export function AppProvider({ children }) {
     register,
     logout,
     updateProfile,
+    getProfile,
+    getAdminUsers,
+    getAdminBadges,
+    awardBadge,
+    revokeBadge,
+    setUserSuspension,
     refreshData,
     handleCreateServer,
     handleCreateChannel,

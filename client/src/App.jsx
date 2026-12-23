@@ -7,6 +7,8 @@ import DMList from "./components/DMList";
 import CreateServerModal from "./components/CreateServerModal";
 import { useLocation, useNavigate, useEffect, useState } from "./router";
 import AuthPage from "./components/AuthPage";
+import AdminPanel from "./components/AdminPanel";
+import ProfileModal from "./components/ProfileModal";
 
 export default function App() {
   const { user, servers, loading, dataError, createServerOpen, setCreateServerOpen, setNavigateFn, joinInvite } = useApp();
@@ -14,7 +16,7 @@ export default function App() {
   const navigate = useNavigate();
 
   useEffect(() => {
-    setNavigateFn(navigate);
+    setNavigateFn(() => navigate);
   }, [navigate, setNavigateFn]);
 
   if (loading) {
@@ -37,11 +39,13 @@ export default function App() {
   if (inviteCode) return <InviteLanding code={inviteCode} onJoin={joinInvite} />;
 
   return (
-    <div className="h-screen w-screen flex overflow-hidden">
+    <div className="flex h-[100dvh] w-full overflow-hidden bg-discord-bg">
       <ServerList servers={servers} onCreate={() => setCreateServerOpen(true)} />
-      <div className="flex-1 flex flex-col overflow-hidden relative">
-        {dataError && <div role="alert" className="bg-red-900/40 px-4 py-2 text-sm text-red-200">{dataError}</div>}
-        {location.pathname.startsWith("/dm/") ? (
+      <div className="relative flex min-w-0 flex-1 flex-col overflow-hidden">
+        {dataError && <div role="alert" className="border-b border-red-400/20 bg-red-950/70 px-4 py-2 text-sm text-red-200">{dataError}</div>}
+        {location.pathname === "/admin" ? (
+          <AdminPanel />
+        ) : location.pathname.startsWith("/dm/") ? (
           <DMList />
         ) : (
           <>
@@ -55,6 +59,7 @@ export default function App() {
         open={createServerOpen}
         onClose={() => setCreateServerOpen(false)}
       />
+      <ProfileModal />
     </div>
   );
 }

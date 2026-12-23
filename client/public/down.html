@@ -1,11 +1,77 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
-<head>
+  <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>BeeCord - Down</title>
-</head>
-<body>
-    
-</body>
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="robots" content="noindex">
+    <meta name="theme-color" content="#111827">
+    <meta name="description" content="BeeCord is temporarily unavailable.">
+    <title>Temporarily unavailable - BeeCord</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        background: #111827;
+        color: #f8fafc;
+      }
+      * { box-sizing: border-box; }
+      body {
+        min-height: 100vh;
+        margin: 0;
+        display: grid;
+        place-items: center;
+        padding: 24px;
+        background: radial-gradient(ellipse at 50% 0%, #26344a 0, #111827 55%);
+      }
+      main { width: min(100%, 520px); text-align: center; }
+      .brand { margin: 0 0 36px; color: #fbbf24; font-size: 1rem; font-weight: 800; letter-spacing: .18em; text-transform: uppercase; }
+      .icon {
+        display: grid;
+        width: 76px;
+        height: 84px;
+        margin: 0 auto 18px;
+        place-items: center;
+        clip-path: polygon(50% 0, 94% 25%, 94% 75%, 50% 100%, 6% 75%, 6% 25%);
+        background: #fbbf24;
+        color: #111827;
+        font-size: 1.55rem;
+        font-weight: 900;
+      }
+      .code { margin: 0; color: #fbbf24; font-size: .8rem; font-weight: 700; letter-spacing: .2em; }
+      h1 { margin: 12px 0; font-size: clamp(2rem, 8vw, 2.8rem); line-height: 1.1; }
+      .message { margin: 0 auto; max-width: 390px; color: #cbd5e1; font-size: 1rem; line-height: 1.7; }
+      nav { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; margin-top: 30px; }
+      .link {
+        display: inline-flex;
+        min-height: 44px;
+        align-items: center;
+        justify-content: center;
+        padding: 0 18px;
+        border: 1px solid #475569;
+        border-radius: 10px;
+        color: #f8fafc;
+        font-size: .95rem;
+        font-weight: 650;
+        text-decoration: none;
+      }
+      .link.primary { border-color: #fbbf24; background: #fbbf24; color: #111827; }
+      .link:hover { filter: brightness(1.08); }
+      .link:focus-visible { outline: 3px solid #f8fafc; outline-offset: 3px; }
+      footer { margin-top: 44px; color: #94a3b8; font-size: .8rem; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <p class="brand">BeeCord</p>
+      <div class="icon" aria-hidden="true">!</div>
+      <p class="code">TEMPORARILY UNAVAILABLE</p>
+      <h1>We’ll be back soon</h1>
+      <p class="message">BeeCord is temporarily unavailable while we get things back in order. Please wait a little and try again.</p>
+      <nav aria-label="Recovery options">
+        <a class="link primary" href="">Try again</a>
+        <a class="link" href="/">Back to BeeCord</a>
+      </nav>
+      <footer>Thanks for your patience.</footer>
+    </main>
+  </body>
 </html>

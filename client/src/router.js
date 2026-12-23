@@ -5,13 +5,28 @@ export { useState, useEffect, useCallback, useRef } from "react";
 // Minimal hash-based router to avoid react-router-dom Vite build issues
 const createRouter = () => {
   const listeners = new Set();
-  const getPath = () => window.location.hash.replace(/^#/, "") || "/";
+  const normalizePath = (path) => (
+    typeof path === "string" && path.startsWith("/") ? path : "/"
+  );
+  const getPath = () => {
+    const hash = window.location.hash;
+    const path = hash.replace(/^#/, "");
+    if (path && !path.startsWith("/")) {
+      window.history.replaceState(
+        null,
+        "",
+        `${window.location.pathname}${window.location.search}#/`
+      );
+      return "/";
+    }
+    return path || "/";
+  };
   const setPath = (path) => {
-    window.history.pushState(null, "", `#${path}`);
+    window.history.pushState(null, "", `#${normalizePath(path)}`);
     listeners.forEach((fn) => fn());
   };
   const replacePath = (path) => {
-    window.history.replaceState(null, "", `#${path}`);
+    window.history.replaceState(null, "", `#${normalizePath(path)}`);
     listeners.forEach((fn) => fn());
   };
 

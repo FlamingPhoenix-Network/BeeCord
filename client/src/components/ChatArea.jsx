@@ -31,31 +31,31 @@ export default function ChatArea() {
   const activeDM = dms.find((d) => d.id === selectedDMId);
 
   useEffect(() => {
+    let active = true;
+    setMessages([]);
+    setSendError("");
+
     if (isDM) {
-      if (!selectedDMId) return;
-      (async () => {
-        try {
-          const list = await get(`/api/dms/${selectedDMId}/messages`);
-          setMessages(list);
-        } catch (e) {
-          setSendError(e.message);
-        }
-      })();
+      if (!selectedDMId) return () => { active = false; };
+      get(`/dms/${selectedDMId}/messages`)
+        .then((list) => {
+          if (active) setMessages(list);
+        })
+        .catch((error) => {
+          if (active) setSendError(error.message);
+        });
     } else {
-      if (!selectedChannelId) {
-        setMessages([]);
-        return;
-      }
-      (async () => {
-        try {
-          const list = await get(`/api/channels/${selectedChannelId}/messages`);
-          setMessages(list);
-        } catch (e) {
-          setSendError(e.message);
-        }
-      })();
+      if (!selectedChannelId) return () => { active = false; };
+      get(`/channels/${selectedChannelId}/messages`)
+        .then((list) => {
+          if (active) setMessages(list);
+        })
+        .catch((error) => {
+          if (active) setSendError(error.message);
+        });
     }
-  }, [isDM, selectedChannelId, selectedDMId, get]);
+    return () => { active = false; };
+  }, [isDM, selectedChannelId, selectedDMId]);
 
   // socket listeners
   useEffect(() => {
@@ -75,11 +75,11 @@ export default function ChatArea() {
         setMessages((previous) => previous.filter((message) => message.id !== messageId));
       }
     };
-    const handleTypingEvent = ({ channelId, userId, username }) => {
+    const handleTypingEvent = ({ channelId, userId, username, displayName }) => {
       if (!isDM && channelId === selectedChannelId && userId !== user?.id) {
         setTypingUsers((prev) => {
           const next = prev.filter((u) => u.userId !== userId);
-          next.push({ userId, username });
+          next.push({ userId, username: displayName || username });
           return next;
         });
         setTimeout(() => {
@@ -158,8 +158,6 @@ export default function ChatArea() {
     }
   }
 
-  if (loadingState()) return null;
-
   if (isDM && !selectedDMId) {
     return (
       <div className="flex flex-col h-full">
@@ -182,17 +180,32 @@ export default function ChatArea() {
   if (!isDM && !selectedChannelId) {
     return (
       <div className="flex flex-col h-full">
-        <header className="px-4 py-3 border-b border-slate-800 bg-slate-900/50 flex items-center justify-between">
+        <header className="flex items-center justify-between gap-3 border-b border-slate-800/80 bg-slate-900/70 px-4 py-3">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-full bg-slate-700 flex items-center justify-center text-white font-semibold">#</div>
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-amber-400/10 font-semibold text-amber-300">#</div>
             <div>
               <div className="font-semibold">Select a channel</div>
               <div className="text-xs text-slate-400">Pick a text channel to start sending messages.</div>
             </div>
           </div>
+          {channels.length > 0 && (
+            <select
+              aria-label="Choose a channel"
+              className="input max-w-40 text-sm md:hidden"
+              value=""
+              onChange={(event) => {
+                setSelectedChannelId(event.target.value);
+                socket.emit("join_channel", event.target.value);
+              }}
+            >
+              <option value="">Choose channel</option>
+              {channels.map((channel) => <option key={channel.id} value={channel.id}># {channel.name}</option>)}
+            </select>
+          )}
         </header>
         <div className="flex-1 flex items-center justify-center p-8 text-slate-500 text-sm">
-          Choose a channel from the sidebar.
+          <span className="md:hidden">Choose a channel from the menu above.</span>
+          <span className="hidden md:inline">Choose a channel from the sidebar.</span>
         </div>
       </div>
     );
@@ -201,10 +214,10 @@ export default function ChatArea() {
   const title = isDM ? "Direct Message" : activeChannel?.name || "Channel";
 
   return (
-    <div className="flex flex-col h-full min-w-0 bg-discord-bg">
-      <header className="px-4 py-3 border-b border-slate-800 bg-slate-900/50 flex items-center justify-between">
+    <div className="flex h-full min-w-0 flex-col bg-discord-bg">
+      <header className="flex items-center justify-between gap-3 border-b border-slate-800/80 bg-slate-900/70 px-4 py-3">
         <div className="flex items-center gap-3">
-          <div className={`w-9 h-9 rounded-full flex items-center justify-center text-white font-semibold ${isDM ? "bg-slate-700" : "bg-bee-600"}`}>
+          <div className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl font-semibold ${isDM ? "bg-slate-700 text-slate-200" : "bg-amber-400/10 text-amber-300"}`}>
             {isDM ? "DM" : "#"}
           </div>
           <div>
@@ -214,14 +227,19 @@ export default function ChatArea() {
             </div>
           </div>
         </div>
-        <div className="flex items-center gap-2">
-          <button className="p-2 text-slate-400 hover:text-white hover:bg-slate-800 rounded-lg transition-colors" title="Call">
-            📞
-          </button>
-          <button className="p-2 text-slate-400 hover:text-white hover:bg-slate-800 rounded-lg transition-colors" title="Pin">
-            📌
-          </button>
-        </div>
+        {!isDM && channels.length > 0 && (
+          <select
+            aria-label="Choose a channel"
+            className="input max-w-40 text-sm md:hidden"
+            value={selectedChannelId || ""}
+            onChange={(event) => {
+              setSelectedChannelId(event.target.value);
+              socket.emit("join_channel", event.target.value);
+            }}
+          >
+            {channels.map((channel) => <option key={channel.id} value={channel.id}># {channel.name}</option>)}
+          </select>
+        )}
       </header>
 
       <div className="flex-1 overflow-y-auto p-4 md:p-6 space-y-3" id="chat-scroll">
@@ -242,12 +260,12 @@ export default function ChatArea() {
         <div ref={messagesEndRef} />
       </div>
 
-      <div className="border-t border-slate-800 bg-slate-900/80 backdrop-blur p-3">
+      <div className="border-t border-slate-800/80 bg-slate-900/80 p-3 backdrop-blur">
         {sendError && <p role="alert" className="mx-auto mb-2 max-w-3xl text-sm text-red-300">{sendError}</p>}
         <form onSubmit={handleSend} className="max-w-3xl mx-auto flex gap-3">
           <div className="relative flex-1">
             <input
-              className="input w-full pl-10 pr-4 py-2.5 text-sm"
+              className="input w-full py-2.5 pl-10 pr-4 text-sm"
               placeholder="Message The Hive…"
               value={input}
               onChange={(e) => setInput(e.target.value)}
@@ -267,7 +285,4 @@ export default function ChatArea() {
     </div>
   );
 
-  function loadingState() {
-    return false;
-  }
 }

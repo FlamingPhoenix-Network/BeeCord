@@ -46,7 +46,7 @@ export default function DMList() {
         <div className="space-y-1">
           {dms.map((dm) => {
             const otherId = dm.userIds.find((id) => id !== me);
-            const other = onlineUsers.find((u) => u.id === otherId) || { username: "User" };
+            const other = onlineUsers.find((u) => u.id === otherId) || { username: "User", displayName: "User" };
             return (
               <button
                 key={dm.id}
@@ -57,7 +57,7 @@ export default function DMList() {
                   {other.username.charAt(0).toUpperCase()}
                 </div>
                 <div className="flex-1 min-w-0">
-                  <div className="font-medium text-slate-200 truncate">{other.username}</div>
+                  <div className="font-medium text-slate-200 truncate">{other.displayName || other.username}</div>
                   <div className="text-xs text-slate-500 truncate">Direct message</div>
                 </div>
                 <span className="w-2 h-2 rounded-full bg-bee-500"></span>
@@ -84,7 +84,7 @@ export default function DMList() {
                 {u.username.charAt(0).toUpperCase()}
               </div>
               <div className="flex-1 min-w-0">
-                <div className="font-medium text-slate-200 truncate">{u.username}</div>
+                <div className="font-medium text-slate-200 truncate">{u.displayName || u.username}</div>
                 <div className="text-xs text-bee-500">Online</div>
               </div>
               <span className="w-2 h-2 rounded-full bg-bee-500"></span>

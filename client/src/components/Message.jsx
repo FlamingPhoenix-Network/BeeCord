@@ -1,4 +1,7 @@
+import { useApp } from "../context/AppContext";
+
 export default function Message({ message, me, canModerate = false, onDelete }) {
+  const { setProfileUserId } = useApp();
   const isOwn = message.userId === me;
   const time = message.createdAt ? relativeTime(new Date(message.createdAt)) : "";
 
@@ -14,17 +17,29 @@ export default function Message({ message, me, canModerate = false, onDelete }) 
   }
 
   return (
-    <div className={`flex gap-3 max-w-[70%] ${isOwn ? "ml-auto" : ""} animate-in fade-in slide-in-from-left-4 duration-200`}>
+    <div className={`flex max-w-[85%] gap-3 sm:max-w-[70%] ${isOwn ? "ml-auto" : ""} animate-in fade-in slide-in-from-left-4 duration-200`}>
       {!isOwn && (
-        <div className="w-8 h-8 rounded-full bg-slate-700 flex-shrink-0 flex items-center justify-center text-[10px] font-semibold shrink-0">
-          {message.username.charAt(0).toUpperCase()}
-        </div>
+        <button
+          type="button"
+          aria-label={`View ${message.displayName || message.username}'s profile`}
+          onClick={() => setProfileUserId(message.userId)}
+          className="relative flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full bg-slate-700 text-xs font-semibold text-slate-200 ring-1 ring-slate-600 transition-colors hover:ring-amber-400"
+        >
+          {message.avatarUrl && <img src={message.avatarUrl} alt="" className="absolute inset-0 h-full w-full object-cover" onError={(event) => event.currentTarget.remove()} />}
+          {message.displayName?.charAt(0).toUpperCase() || message.username.charAt(0).toUpperCase()}
+        </button>
       )}
       <div className="flex flex-col min-w-0">
         <div className="flex items-baseline gap-2 mb-1">
           {!isOwn && (
             <>
-              <span className="text-sm font-semibold text-slate-200">{message.username}</span>
+              <button
+                type="button"
+                className="text-left text-sm font-semibold text-slate-200 hover:text-amber-200"
+                onClick={() => setProfileUserId(message.userId)}
+              >
+                {message.displayName || message.username}
+              </button>
               <span className="text-xs text-slate-500">{time}</span>
             </>
           )}

@@ -4,7 +4,7 @@ import { useLocation, useEffect, useState } from "../router";
 import { get } from "../api";
 
 export default function MemberList() {
-  const { servers, user, removeMember, updateMemberRole, getServerBans, unbanMember } = useApp();
+  const { servers, user, removeMember, updateMemberRole, getServerBans, unbanMember, setProfileUserId } = useApp();
   const socket = useSocket();
   const location = useLocation();
   const [members, setMembers] = useState([]);
@@ -113,7 +113,7 @@ export default function MemberList() {
   }
 
   return (
-    <aside className="w-80 flex-shrink-0 border-l border-slate-800 bg-discord-sidebar flex flex-col">
+    <aside className="hidden w-72 flex-shrink-0 flex-col border-l border-slate-800/80 bg-discord-sidebar xl:flex">
       <div className="px-4 py-3 border-b border-slate-800">
         <div className="font-semibold text-sm">{server.name}</div>
         <div className="text-xs text-slate-400">{members.length} members</div>
@@ -125,7 +125,17 @@ export default function MemberList() {
           {members.map((member) => (
             <div key={member.id} className="flex items-center gap-2 rounded-lg px-2 py-2 hover:bg-slate-800/50">
               <span className={`h-2 w-2 shrink-0 rounded-full ${member.status === "online" ? "bg-bee-500" : "bg-slate-600"}`} />
-              <span className="min-w-0 flex-1 truncate text-sm text-slate-200">{member.username}</span>
+              <button
+                className="min-w-0 flex-1 truncate text-left text-sm text-slate-200 hover:text-amber-200"
+                onClick={() => setProfileUserId(member.id)}
+              >
+                {member.displayName || member.username}
+              </button>
+              {member.systemRole === "admin" && (
+                <span className="rounded-full bg-amber-400/10 px-1.5 py-0.5 text-[9px] font-medium text-amber-200" title="System Administrator">
+                  Admin
+                </span>
+              )}
               <span className="text-[10px] text-slate-500">{member.role}</span>
               {canManageRoles && member.role !== "owner" && member.id !== user.id && (
                 <select

@@ -84,12 +84,62 @@ function publicUser(user) {
     id: user.id,
     email: user.email,
     username: user.username,
+    displayName: user.display_name || user.username,
+    aboutMe: user.about_me || "",
+    avatarUrl: user.avatar_url || "",
+    bannerUrl: user.banner_url || "",
+    customStatus: user.custom_status || "",
+    systemRole: user.system_role || "user",
+    badges: user.badges || [],
     createdAt: user.created_at,
   };
 }
 
+function publicProfile(user) {
+  const { email: _email, ...profile } = publicUser(user);
+  return profile;
+}
+
+const publicUserQuery = `
+  SELECT u.id, u.email, u.username, u.display_name, u.about_me, u.avatar_url,
+         u.banner_url, u.custom_status, u.system_role, u.created_at,
+         COALESCE((
+           SELECT json_agg(json_build_object(
+             'key', b.key, 'name', b.name, 'description', b.description
+           ) ORDER BY b.name)
+           FROM user_badges ub JOIN badges b ON b.key = ub.badge_key
+           WHERE ub.user_id = u.id
+         ), '[]'::json) AS badges,
+         EXISTS (
+           SELECT 1 FROM system_user_bans sb WHERE sb.user_id = u.id
+         ) AS is_banned
+  FROM users u
+`;
+
+async function findUserById(userId) {
+  const result = await pool.query(`${publicUserQuery} WHERE u.id = $1`, [userId]);
+  return result.rows[0] || null;
+}
+
 function validText(value, maxLength) {
   return typeof value === "string" && value.trim().length > 0 && value.trim().length <= maxLength;
+}
+
+function optionalHttpsUrl(value, label) {
+  if (typeof value !== "string" || value.length > 2048) {
+    throw httpError(400, `${label} must be a valid HTTPS URL`);
+  }
+  const trimmed = value.trim();
+  if (!trimmed) return "";
+  try {
+    const url = new URL(trimmed);
+    if (url.protocol !== "https:" || url.username || url.password) {
+      throw new Error("Invalid URL");
+    }
+    return url.toString();
+  } catch {
+    throw httpError(400, `${label} must be a valid HTTPS URL`);
+  }
 }
 
 function createCsrfToken() {
@@ -112,17 +162,24 @@ function requireCsrf(req, _res, next) {
 
 const requireAuth = asyncRoute(async (req, _res, next) => {
   if (!req.session?.userId) throw httpError(401, "Authentication required");
-  const result = await pool.query(
-    "SELECT id, email, username, created_at FROM users WHERE id = $1",
-    [req.session.userId]
-  );
-  if (!result.rowCount) throw httpError(401, "Authentication required");
-  req.user = result.rows[0];
+  const user = await findUserById(req.session.userId);
+  if (!user) throw httpError(401, "Authentication required");
+  if (user.is_banned) throw httpError(403, "This account has been suspended");
+  req.user = user;
+  next();
+});
+
+const requireSystemAdmin = asyncRoute(async (req, _res, next) => {
+  if (req.user.system_role !== "admin") throw httpError(403, "System administrator access required");
   next();
 });
 
 function requireServerRole(...allowedRoles) {
   return asyncRoute(async (req, _res, next) => {
+    if (req.user.system_role === "admin") {
+      req.serverRole = "owner";
+      return next();
+    }
     const result = await pool.query(
       "SELECT role FROM server_members WHERE server_id = $1 AND user_id = $2",
       [req.params.serverId, req.user.id]
@@ -138,8 +195,9 @@ async function requireChannelMember(userId, channelId) {
   const result = await pool.query(
     `SELECT c.id, c.server_id
      FROM channels c
-     JOIN server_members sm ON sm.server_id = c.server_id
-     WHERE c.id = $1 AND sm.user_id = $2`,
+     LEFT JOIN server_members sm ON sm.server_id = c.server_id AND sm.user_id = $2
+     JOIN users u ON u.id = $2
+     WHERE c.id = $1 AND (sm.user_id IS NOT NULL OR u.system_role = 'admin')`,
     [channelId, userId]
   );
   if (!result.rowCount) throw httpError(404, "Channel not found");
@@ -197,27 +255,43 @@ app.post("/api/auth/register", authRateLimit, requireCsrf, asyncRoute(async (req
     throw httpError(400, "Password must be at least 12 characters and no more than 72 bytes");
   }
   const passwordHash = await bcrypt.hash(password, 12);
-  let result;
+  const client = await pool.connect();
+  let userId;
   try {
-    result = await pool.query(
-      `INSERT INTO users (id, email, username, password_hash)
-       VALUES ($1, $2, $3, $4)
-       RETURNING id, email, username, created_at`,
-      [crypto.randomUUID(), email, username, passwordHash]
+    await client.query("BEGIN");
+    await client.query("SELECT pg_advisory_xact_lock(711204882)");
+    const existingUsers = await client.query("SELECT 1 FROM users LIMIT 1");
+    const systemRole = existingUsers.rowCount ? "user" : "admin";
+    userId = crypto.randomUUID();
+    await client.query(
+      `INSERT INTO users (id, email, username, display_name, password_hash, system_role)
+       VALUES ($1, $2, $3, $4, $5, $6)`,
+      [userId, email, username, username, passwordHash, systemRole]
     );
+    if (systemRole === "admin") {
+      await client.query(
+        "INSERT INTO user_badges (user_id, badge_key) VALUES ($1, 'system_administrator')",
+        [userId]
+      );
+    }
+    await client.query("COMMIT");
   } catch (error) {
+    await client.query("ROLLBACK").catch(() => {});
     if (error.code === "23505") throw httpError(409, "Email or username is already registered");
     throw error;
+  } finally {
+    client.release();
   }
-  await regenerateSession(req, result.rows[0].id);
-  res.status(201).json({ user: publicUser(result.rows[0]) });
+  const user = await findUserById(userId);
+  await regenerateSession(req, userId);
+  res.status(201).json({ user: publicUser(user) });
 }));
 
 app.post("/api/auth/login", authRateLimit, requireCsrf, asyncRoute(async (req, res) => {
   const email = typeof req.body.email === "string" ? req.body.email.trim().toLowerCase() : "";
   const password = req.body.password;
   const result = await pool.query(
-    "SELECT id, email, username, password_hash, created_at FROM users WHERE LOWER(email) = $1",
+    "SELECT id, password_hash FROM users WHERE LOWER(email) = $1",
     [email]
   );
   const user = result.rows[0];
@@ -225,8 +299,10 @@ app.post("/api/auth/login", authRateLimit, requireCsrf, asyncRoute(async (req, r
     ? await bcrypt.compare(password, user.password_hash)
     : false;
   if (!validPassword) throw httpError(401, "Invalid email or password");
+  const completeUser = await findUserById(user.id);
+  if (completeUser.is_banned) throw httpError(403, "This account has been suspended");
   await regenerateSession(req, user.id);
-  res.json({ user: publicUser(user) });
+  res.json({ user: publicUser(completeUser) });
 }));
 
 app.post("/api/auth/logout", requireAuth, requireCsrf, asyncRoute(async (req, res) => {
@@ -252,17 +328,39 @@ app.get("/api/auth/me", requireAuth, (req, res) => {
 });
 
 app.patch("/api/auth/profile", requireAuth, requireCsrf, asyncRoute(async (req, res) => {
-  const username = typeof req.body.username === "string" ? req.body.username.trim() : "";
+  const username = req.body.username === undefined
+    ? req.user.username
+    : typeof req.body.username === "string" ? req.body.username.trim() : "";
+  const displayName = req.body.displayName === undefined
+    ? req.user.display_name
+    : typeof req.body.displayName === "string" ? req.body.displayName.trim() : "";
+  const aboutMe = req.body.aboutMe === undefined
+    ? req.user.about_me
+    : typeof req.body.aboutMe === "string" ? req.body.aboutMe.trim() : null;
+  const customStatus = req.body.customStatus === undefined
+    ? req.user.custom_status
+    : typeof req.body.customStatus === "string" ? req.body.customStatus.trim() : null;
   if (!/^[A-Za-z0-9_]{3,24}$/.test(username)) {
     throw httpError(400, "Username must be 3-24 letters, numbers, or underscores");
   }
+  if (!validText(displayName, 32)) throw httpError(400, "Display name must be 1-32 characters");
+  if (aboutMe === null || aboutMe.length > 500) throw httpError(400, "About me must be no more than 500 characters");
+  if (customStatus === null || customStatus.length > 128) throw httpError(400, "Status must be no more than 128 characters");
+  const avatarUrl = req.body.avatarUrl === undefined
+    ? req.user.avatar_url
+    : optionalHttpsUrl(req.body.avatarUrl, "Avatar URL");
+  const bannerUrl = req.body.bannerUrl === undefined
+    ? req.user.banner_url
+    : optionalHttpsUrl(req.body.bannerUrl, "Banner URL");
   try {
-    const result = await pool.query(
-      `UPDATE users SET username = $1 WHERE id = $2
-       RETURNING id, email, username, created_at`,
-      [username, req.user.id]
+    await pool.query(
+      `UPDATE users
+       SET username = $1, display_name = $2, about_me = $3, avatar_url = $4,
+           banner_url = $5, custom_status = $6
+       WHERE id = $7`,
+      [username, displayName, aboutMe, avatarUrl, bannerUrl, customStatus, req.user.id]
     );
-    req.user = result.rows[0];
+    req.user = await findUserById(req.user.id);
     const presence = onlineSockets.get(req.user.id);
     if (presence) {
       presence.user = publicUser(req.user);
@@ -278,28 +376,112 @@ app.patch("/api/auth/profile", requireAuth, requireCsrf, asyncRoute(async (req, 
   }
 }));
 
+app.get("/api/users/:userId/profile", requireAuth, asyncRoute(async (req, res) => {
+  const user = await findUserById(req.params.userId);
+  if (!user) throw httpError(404, "User not found");
+  res.set("Cache-Control", "no-store");
+  res.json({ user: publicProfile(user) });
+}));
+
 app.get("/api/users", requireAuth, (_req, res) => {
   res.json([...onlineSockets.entries()].map(([id, entry]) => ({
     id,
     username: entry.user.username,
+    displayName: entry.user.displayName,
+    avatarUrl: entry.user.avatarUrl,
     status: "online",
   })));
 });
+
+app.get("/api/admin/users", requireAuth, requireSystemAdmin, asyncRoute(async (_req, res) => {
+  const result = await pool.query(`${publicUserQuery} ORDER BY u.created_at, u.id`);
+  res.json(result.rows.map((user) => ({
+    ...publicUser(user),
+    isBanned: user.is_banned,
+  })));
+}));
+
+app.get("/api/admin/badges", requireAuth, requireSystemAdmin, asyncRoute(async (_req, res) => {
+  const result = await pool.query(
+    "SELECT key, name, description FROM badges WHERE key <> 'system_administrator' ORDER BY name"
+  );
+  res.json(result.rows);
+}));
+
+app.post("/api/admin/users/:userId/badges", requireAuth, requireCsrf, requireSystemAdmin, asyncRoute(async (req, res) => {
+  const badgeKey = req.body.badgeKey;
+  if (typeof badgeKey !== "string" || badgeKey === "system_administrator") {
+    throw httpError(400, "Invalid badge");
+  }
+  const badge = await pool.query("SELECT key FROM badges WHERE key = $1", [badgeKey]);
+  if (!badge.rowCount) throw httpError(404, "Badge not found");
+  const target = await pool.query("SELECT id FROM users WHERE id = $1", [req.params.userId]);
+  if (!target.rowCount) throw httpError(404, "User not found");
+  await pool.query(
+    `INSERT INTO user_badges (user_id, badge_key, awarded_by)
+     VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`,
+    [req.params.userId, badgeKey, req.user.id]
+  );
+  res.json({ ok: true });
+}));
+
+app.delete("/api/admin/users/:userId/badges/:badgeKey", requireAuth, requireCsrf, requireSystemAdmin, asyncRoute(async (req, res) => {
+  if (req.params.badgeKey === "system_administrator") {
+    throw httpError(403, "The System Administrator badge is tied to the system role");
+  }
+  const result = await pool.query(
+    "DELETE FROM user_badges WHERE user_id = $1 AND badge_key = $2",
+    [req.params.userId, req.params.badgeKey]
+  );
+  if (!result.rowCount) throw httpError(404, "Badge assignment not found");
+  res.json({ ok: true });
+}));
+
+app.post("/api/admin/users/:userId/ban", requireAuth, requireCsrf, requireSystemAdmin, asyncRoute(async (req, res) => {
+  if (req.params.userId === req.user.id) throw httpError(400, "You cannot suspend your own account");
+  const reason = typeof req.body.reason === "string" ? req.body.reason.trim() : "";
+  if (reason.length > 300) throw httpError(400, "Suspension reason must be no more than 300 characters");
+  const target = await pool.query("SELECT system_role FROM users WHERE id = $1", [req.params.userId]);
+  if (!target.rowCount) throw httpError(404, "User not found");
+  if (target.rows[0].system_role === "admin") throw httpError(403, "System administrators cannot be suspended here");
+  await pool.query(
+    `INSERT INTO system_user_bans (user_id, actor_id, reason)
+     VALUES ($1, $2, $3)
+     ON CONFLICT (user_id) DO UPDATE
+     SET actor_id = EXCLUDED.actor_id, reason = EXCLUDED.reason, created_at = NOW()`,
+    [req.params.userId, req.user.id, reason]
+  );
+  for (const socket of await io.in(`user:${req.params.userId}`).fetchSockets()) {
+    socket.disconnect(true);
+  }
+  res.json({ ok: true });
+}));
+
+app.delete("/api/admin/users/:userId/ban", requireAuth, requireCsrf, requireSystemAdmin, asyncRoute(async (req, res) => {
+  const result = await pool.query(
+    "DELETE FROM system_user_bans WHERE user_id = $1",
+    [req.params.userId]
+  );
+  if (!result.rowCount) throw httpError(404, "Suspension not found");
+  res.json({ ok: true });
+}));
 
 app.get("/api/servers", requireAuth, asyncRoute(async (req, res) => {
   const result = await pool.query(
     `SELECT s.id, s.name, s.description, s.owner_id, s.created_at,
             ARRAY_AGG(sm.user_id ORDER BY sm.joined_at) AS member_ids,
-            MAX(sm.role) FILTER (WHERE sm.user_id = $1) AS current_role
+            CASE WHEN $2 = 'admin' THEN 'owner'
+                 ELSE MAX(sm.role) FILTER (WHERE sm.user_id = $1)
+            END AS current_role
      FROM servers s
      JOIN server_members sm ON sm.server_id = s.id
-     WHERE EXISTS (
+     WHERE $2 = 'admin' OR EXISTS (
        SELECT 1 FROM server_members mine
        WHERE mine.server_id = s.id AND mine.user_id = $1
      )
      GROUP BY s.id
      ORDER BY s.created_at`,
-    [req.user.id]
+    [req.user.id, req.user.system_role]
   );
   res.json(result.rows.map((row) => ({
     id: row.id,
@@ -397,7 +579,7 @@ app.post("/api/servers/:serverId/channels", requireAuth, requireCsrf, requireSer
 app.get("/api/channels/:channelId/messages", requireAuth, asyncRoute(async (req, res) => {
   await requireChannelMember(req.user.id, req.params.channelId);
   const result = await pool.query(
-    `SELECT m.id, m.channel_id, m.user_id, u.username, m.content, m.created_at
+    `SELECT m.id, m.channel_id, m.user_id, u.username, u.display_name, u.avatar_url, m.content, m.created_at
      FROM channel_messages m JOIN users u ON u.id = m.user_id
      WHERE m.channel_id = $1 ORDER BY m.created_at DESC LIMIT 100`,
     [req.params.channelId]
@@ -407,6 +589,8 @@ app.get("/api/channels/:channelId/messages", requireAuth, asyncRoute(async (req,
     channelId: row.channel_id,
     userId: row.user_id,
     username: row.username,
+    displayName: row.display_name || row.username,
+    avatarUrl: row.avatar_url,
     content: row.content,
     createdAt: row.created_at,
   })));
@@ -418,13 +602,13 @@ app.delete("/api/channels/:channelId/messages/:messageId", requireAuth, requireC
     `SELECT m.user_id, sm.role
      FROM channel_messages m
      JOIN channels c ON c.id = m.channel_id
-     JOIN server_members sm ON sm.server_id = c.server_id AND sm.user_id = $3
+     LEFT JOIN server_members sm ON sm.server_id = c.server_id AND sm.user_id = $3
      WHERE m.id = $1 AND m.channel_id = $2`,
     [req.params.messageId, req.params.channelId, req.user.id]
   );
   if (!result.rowCount) throw httpError(404, "Message not found");
   const { user_id: authorId, role } = result.rows[0];
-  if (authorId !== req.user.id && !["owner", "admin", "moderator"].includes(role)) {
+  if (authorId !== req.user.id && req.user.system_role !== "admin" && !["owner", "admin", "moderator"].includes(role)) {
     throw httpError(403, "Insufficient permissions to delete this message");
   }
   await pool.query("DELETE FROM channel_messages WHERE id = $1", [req.params.messageId]);
@@ -477,7 +661,7 @@ app.get("/api/dms/:dmId/messages", requireAuth, asyncRoute(async (req, res) => {
   );
   if (!conversation.rowCount) throw httpError(404, "DM not found");
   const result = await pool.query(
-    `SELECT m.id, m.dm_id, m.user_id, u.username, m.content, m.created_at
+    `SELECT m.id, m.dm_id, m.user_id, u.username, u.display_name, u.avatar_url, m.content, m.created_at
      FROM dm_messages m JOIN users u ON u.id = m.user_id
      WHERE m.dm_id = $1 ORDER BY m.created_at DESC LIMIT 100`,
     [req.params.dmId]
@@ -487,6 +671,8 @@ app.get("/api/dms/:dmId/messages", requireAuth, asyncRoute(async (req, res) => {
     dmId: row.dm_id,
     userId: row.user_id,
     username: row.username,
+    displayName: row.display_name || row.username,
+    avatarUrl: row.avatar_url,
     content: row.content,
     createdAt: row.created_at,
   })));
@@ -494,7 +680,7 @@ app.get("/api/dms/:dmId/messages", requireAuth, asyncRoute(async (req, res) => {
 
 app.get("/api/servers/:serverId/members", requireAuth, requireServerRole("owner", "admin", "moderator", "member"), asyncRoute(async (req, res) => {
   const result = await pool.query(
-    `SELECT u.id, u.username, sm.role, sm.joined_at
+    `SELECT u.id, u.username, u.display_name, u.avatar_url, u.system_role, sm.role, sm.joined_at
      FROM server_members sm JOIN users u ON u.id = sm.user_id
      WHERE sm.server_id = $1 ORDER BY sm.joined_at`,
     [req.params.serverId]
@@ -502,6 +688,9 @@ app.get("/api/servers/:serverId/members", requireAuth, requireServerRole("owner"
   res.json(result.rows.map((row) => ({
     id: row.id,
     username: row.username,
+    displayName: row.display_name || row.username,
+    avatarUrl: row.avatar_url,
+    systemRole: row.system_role,
     role: row.role,
     status: onlineSockets.has(row.id) ? "online" : "offline",
     joinedAt: row.joined_at,
@@ -685,12 +874,9 @@ io.use(async (socket, next) => {
     }
     const userId = socket.request.session?.userId;
     if (!userId) return next(new Error("Authentication required"));
-    const result = await pool.query(
-      "SELECT id, email, username FROM users WHERE id = $1",
-      [userId]
-    );
-    if (!result.rowCount) return next(new Error("Authentication required"));
-    socket.data.user = publicUser(result.rows[0]);
+    const user = await findUserById(userId);
+    if (!user || user.is_banned) return next(new Error("Authentication required"));
+    socket.data.user = publicUser(user);
     next();
   } catch (error) {
     next(error);
@@ -701,6 +887,8 @@ function presenceList() {
   return [...onlineSockets.entries()].map(([id, entry]) => ({
     id,
     username: entry.user.username,
+    displayName: entry.user.displayName,
+    avatarUrl: entry.user.avatarUrl,
     status: "online",
   }));
 }
@@ -766,7 +954,9 @@ io.on("connection", (socket) => {
         id: row.id,
         channelId: row.channel_id,
         userId: row.user_id,
-        username: user.username,
+        username: socket.data.user.username,
+        displayName: socket.data.user.displayName,
+        avatarUrl: socket.data.user.avatarUrl,
         content: row.content,
         createdAt: row.created_at,
       };
@@ -799,7 +989,9 @@ io.on("connection", (socket) => {
         id: row.id,
         dmId: row.dm_id,
         userId: row.user_id,
-        username: user.username,
+        username: socket.data.user.username,
+        displayName: socket.data.user.displayName,
+        avatarUrl: socket.data.user.avatarUrl,
         content: row.content,
         createdAt: row.created_at,
       };
@@ -820,7 +1012,8 @@ io.on("connection", (socket) => {
       socket.to(`channel:${channelId}`).emit("typing", {
         channelId,
         userId: user.id,
-        username: user.username,
+        username: socket.data.user.username,
+        displayName: socket.data.user.displayName,
       });
     } catch {
       socket.emit("operation_error", { error: "You cannot type in that channel" });
