@@ -7,7 +7,8 @@ export function SocketProvider({ children }) {
   const [socket, setSocket] = useState(null);
 
   useEffect(() => {
-    const s = io("/socket.io", { transports: ["websocket", "polling"] });
+    const url = import.meta.env.VITE_SOCKET_URL || "/";
+    const s = io(url, { transports: ["websocket", "polling"] });
     setSocket(s);
     return () => s.disconnect();
   }, []);

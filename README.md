@@ -47,6 +47,38 @@ npm run dev        # http://localhost:5174 (or 5173)
 
 Open the frontend URL in your browser. The backend health check is at `http://localhost:4000/api/health`.
 
+### Environment variables
+Copy `client/.env.example` to `client/.env` and adjust the URLs if your backend is hosted elsewhere:
+- `VITE_API_URL` — base URL for REST fetch calls
+- `VITE_SOCKET_URL` — Socket.io server URL
+- `VITE_API_TARGET` — Vite dev proxy target (localhost in dev)
+
+## Deployment
+
+### Option 1: Docker (one command)
+Run the full stack locally or on any Docker host:
+
+```bash
+docker compose up --build
+```
+
+- Backend: `http://localhost:4000`
+- Frontend: `http://localhost:80`
+
+### Option 2: GitHub Pages (frontend) + hosted backend
+GitHub Pages can host the static frontend, but the Express + Socket.io backend needs a separate host (Render, Railway, Fly.io, etc.).
+
+1. Push to `main` — the **CI** workflow (`.github/workflows/ci.yml`) installs deps and builds the client.
+2. The **Pages** workflow (`.github/workflows/pages.yml`) builds and deploys `client/dist` to GitHub Pages.
+3. Set `VITE_API_TARGET` to your deployed backend URL in the Pages workflow (or via repository secrets) so the frontend calls the right API.
+
+### Option 3: GitHub Codespaces
+Open the repo in [GitHub Codespaces](https://github.com/codespaces) and run:
+
+```bash
+docker compose up --build
+```
+
 ## API Reference
 
 ### Servers
@@ -87,11 +119,15 @@ BeeHex/
 ├── server/                 # Backend (Express + Socket.io)
 │   ├── index.js            # API routes + socket handlers
 │   ├── package.json
+│   ├── Dockerfile
 │   └── node_modules/       # (gitignored)
 ├── client/                 # Frontend (React + Vite + Tailwind)
 │   ├── index.html
 │   ├── vite.config.js
 │   ├── tailwind.config.js
+│   ├── nginx.conf          # production nginx config
+│   ├── Dockerfile
+│   ├── .env.example
 │   ├── src/
 │   │   ├── main.jsx
 │   │   ├── App.jsx
@@ -101,6 +137,11 @@ BeeHex/
 │   │   └── components/     # ChatArea, Message, ChannelList, MemberList, DMList, CreateServerModal
 │   ├── package.json
 │   └── node_modules/       # (gitignored)
+├── .github/
+│   └── workflows/
+│       ├── ci.yml          # build on push/PR
+│       └── pages.yml       # deploy frontend to GitHub Pages
+├── docker-compose.yml      # one-command full stack
 ├── .gitignore
 ├── README.md
 └── LICENSE

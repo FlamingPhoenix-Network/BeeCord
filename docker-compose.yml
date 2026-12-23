@@ -1,0 +1,30 @@
+version: "3.8"
+
+services:
+  beehex-server:
+    build:
+      context: .
+      dockerfile: server/Dockerfile
+    ports:
+      - "4000:4000"
+    environment:
+      - PORT=4000
+    networks:
+      - beehex
+
+  beehex-client:
+    build:
+      context: .
+      dockerfile: client/Dockerfile
+      args:
+        - VITE_API_TARGET=http://beehex-server:4000
+    ports:
+      - "80:80"
+    depends_on:
+      - beehex-server
+    networks:
+      - beehex
+
+networks:
+  beehex:
+    driver: bridge
