@@ -9,15 +9,8 @@ permissions:
   pages: write
   id-token: write
 
-concurrency:
-  group: "pages"
-  cancel-in-progress: false
-
 jobs:
   deploy:
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -37,8 +30,7 @@ jobs:
         run: npm run build
         working-directory: ./client
         env:
-          # Replace BACKEND_URL with your deployed backend (Render/Railway/Fly/etc.)
-          # or add it as a repository secret named BACKEND_URL
+          # Add a repository secret named BACKEND_URL with your deployed backend URL
           VITE_API_URL: ${{ secrets.BACKEND_URL || 'https://api.beehex.example.com' }}
           VITE_SOCKET_URL: ${{ secrets.BACKEND_URL || 'https://api.beehex.example.com' }}
           VITE_API_TARGET: ${{ secrets.BACKEND_URL || 'https://api.beehex.example.com' }}
@@ -49,5 +41,4 @@ jobs:
           path: ./client/dist
 
       - name: Deploy to GitHub Pages
-        id: deployment
         uses: actions/deploy-pages@v4
