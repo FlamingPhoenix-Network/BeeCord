@@ -5,12 +5,17 @@ const SocketContext = createContext(null);
 
 export function SocketProvider({ children }) {
   const url = import.meta.env.VITE_SOCKET_URL || "/";
-  const [socket, setSocket] = useState(() =>
-    io(url, { transports: ["websocket", "polling"] })
-  );
+  const [socket, setSocket] = useState(() => {
+    try {
+      return io(url, { transports: ["websocket", "polling"] });
+    } catch (e) {
+      console.error("Failed to create socket:", e);
+      return null;
+    }
+  });
 
   useEffect(() => {
-    return () => socket.disconnect();
+    return () => socket?.disconnect();
   }, [socket]);
 
   return (
