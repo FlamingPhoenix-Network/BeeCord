@@ -25,3 +25,5 @@ client/.vite/
 # Logs
 *.log
 npm-debug.log*
+dist/
+client/dist/
