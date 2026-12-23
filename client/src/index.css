@@ -1,0 +1,52 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  body {
+    @apply bg-discord-bg text-white font-sans antialiased;
+    overflow: hidden;
+  }
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: #475569 #0f172a;
+  }
+  *::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+  *::-webkit-scrollbar-track {
+    background: #0f172a;
+  }
+  *::-webkit-scrollbar-thumb {
+    background: #475569;
+    border-radius: 4px;
+  }
+  *::-webkit-scrollbar-thumb:hover {
+    background: #64748b;
+  }
+}
+
+@layer components {
+  .btn {
+    @apply inline-flex items-center justify-center rounded-lg px-3 py-2 text-sm font-medium transition-colors disabled:opacity-50 disabled:pointer-events-none;
+  }
+  .btn-primary {
+    @apply btn bg-bee-500 text-white hover:bg-bee-600 active:bg-bee-700;
+  }
+  .btn-ghost {
+    @apply btn text-slate-400 hover:bg-slate-800 hover:text-white;
+  }
+  .btn-danger {
+    @apply btn bg-red-600 text-white hover:bg-red-500;
+  }
+  .input {
+    @apply block w-full rounded-lg border border-slate-700 bg-slate-800/50 text-white placeholder-slate-400 focus:outline-none focus:border-bee-500 focus:ring-1 focus:ring-bee-500 transition-colors;
+  }
+  .card {
+    @apply rounded-xl border border-slate-700 bg-slate-800/40;
+  }
+  .badge {
+    @apply inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium;
+  }
+}
