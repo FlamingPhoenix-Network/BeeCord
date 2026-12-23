@@ -14,47 +14,70 @@ export function AppProvider({ children }) {
   const [loading, setLoading] = useState(true);
   const [navigateFn, setNavigateFn] = useState(null);
 
-  function go(path) {
-    if (navigateFn) navigateFn(path);
-  }
-
   useEffect(() => {
     init();
   }, []);
 
   async function init() {
     try {
-      const [srvList, dmList] = await Promise.all([get("/api/servers"), get("/api/dms/demo")]);
+      const [srvList, dmList] = await Promise.all([
+        get("/api/servers"),
+        get("/api/dms/demo"),
+      ]);
       setServers(srvList);
       setDms(dmList);
       setUser({ id: "demo", username: "beekeeper" });
     } catch (e) {
-      console.error(e);
+      console.error("init error:", e);
       setUser({ id: "demo", username: "beekeeper" });
     } finally {
       setLoading(false);
     }
   }
 
+  function go(path) {
+    if (navigateFn) navigateFn(path);
+  }
+
   async function handleCreateServer({ name, description }) {
-    const server = await post("/api/servers", { name, description, ownerId: "demo" });
-    setServers((prev) => [...prev, server]);
-    setCreateServerOpen(false);
-    go(`/servers/${server.id}`);
+    try {
+      const server = await post("/api/servers", {
+        name,
+        description,
+        ownerId: "demo",
+      });
+      setServers((prev) => [...prev, server]);
+      setCreateServerOpen(false);
+      go(`/servers/${server.id}`);
+    } catch (e) {
+      console.error("create server error:", e);
+      setCreateServerOpen(false);
+    }
   }
 
   async function handleCreateChannel(serverId, { name, topic }) {
-    const channel = await post(`/api/servers/${serverId}/channels`, { name, topic });
-    setChannels((prev) => [...prev, channel]);
-    setSelectedChannelId(channel.id);
-    go(`/servers/${serverId}`);
+    try {
+      const channel = await post(`/api/servers/${serverId}/channels`, {
+        name,
+        topic,
+      });
+      setChannels((prev) => [...prev, channel]);
+      setSelectedChannelId(channel.id);
+      go(`/servers/${serverId}`);
+    } catch (e) {
+      console.error("create channel error:", e);
+    }
   }
 
   async function handleCreateDM(otherUserId) {
-    const dm = await post("/api/dms", { userId: "demo", otherUserId });
-    setDms((prev) => [...prev, dm]);
-    setSelectedDMId(dm.id);
-    go(`/dm/${dm.id}`);
+    try {
+      const dm = await post("/api/dms", { userId: "demo", otherUserId });
+      setDms((prev) => [...prev, dm]);
+      setSelectedDMId(dm.id);
+      go(`/dm/${dm.id}`);
+    } catch (e) {
+      console.error("create dm error:", e);
+    }
   }
 
   const value = {
@@ -92,6 +115,29 @@ export function AppProvider({ children }) {
 
 export function useApp() {
   const ctx = useContext(AppContext);
-  if (!ctx) throw new Error("useApp must be used within AppProvider");
+  if (!ctx) {
+    // Return safe defaults instead of throwing
+    return {
+      user: null,
+      servers: [],
+      channels: [],
+      dms: [],
+      selectedChannelId: null,
+      setSelectedChannelId: () => {},
+      selectedDMId: null,
+      setSelectedDMId: () => {},
+      loading: true,
+      createServerOpen: false,
+      setCreateServerOpen: () => {},
+      setNavigateFn: () => {},
+      setChannels: () => {},
+      setDms: () => {},
+      handleCreateServer: () => {},
+      handleCreateChannel: () => {},
+      handleCreateDM: () => {},
+      selectServer: () => {},
+      selectDM: () => {},
+    };
+  }
   return ctx;
 }

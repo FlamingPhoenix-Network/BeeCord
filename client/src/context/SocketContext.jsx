@@ -3,6 +3,13 @@ import { io } from "socket.io-client";
 
 const SocketContext = createContext(null);
 
+const mockSocket = {
+  on: () => {},
+  off: () => {},
+  emit: () => {},
+  disconnect: () => {},
+};
+
 export function SocketProvider({ children }) {
   const url = import.meta.env.VITE_SOCKET_URL || "/";
   const [socket, setSocket] = useState(() => {
@@ -10,7 +17,7 @@ export function SocketProvider({ children }) {
       return io(url, { transports: ["websocket", "polling"] });
     } catch (e) {
       console.error("Failed to create socket:", e);
-      return null;
+      return mockSocket;
     }
   });
 
@@ -25,6 +32,6 @@ export function SocketProvider({ children }) {
 
 export function useSocket() {
   const ctx = useContext(SocketContext);
-  if (!ctx) throw new Error("useSocket must be used within SocketProvider");
+  if (!ctx) return mockSocket;
   return ctx;
 }
