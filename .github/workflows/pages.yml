@@ -36,7 +36,11 @@ jobs:
         run: npm run build
         working-directory: ./client
         env:
-          VITE_API_TARGET: https://api.beehex.example.com  # replace with your deployed backend URL
+          # Replace BACKEND_URL with your deployed backend (Render/Railway/Fly/etc.)
+          # or add it as a repository secret named BACKEND_URL
+          VITE_API_URL: ${{ secrets.BACKEND_URL || 'https://api.beehex.example.com' }}
+          VITE_SOCKET_URL: ${{ secrets.BACKEND_URL || 'https://api.beehex.example.com' }}
+          VITE_API_TARGET: ${{ secrets.BACKEND_URL || 'https://api.beehex.example.com' }}
 
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3

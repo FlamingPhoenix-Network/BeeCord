@@ -72,6 +72,8 @@ GitHub Pages can host the static frontend, but the Express + Socket.io backend n
 2. The **Pages** workflow (`.github/workflows/pages.yml`) builds and deploys `client/dist` to GitHub Pages.
 3. Set `VITE_API_TARGET` to your deployed backend URL in the Pages workflow (or via repository secrets) so the frontend calls the right API.
 
+4. Add a repository secret named `BACKEND_URL` pointing to your deployed backend (e.g. `https://beehex-server.onrender.com`). Go to your repo **Settings → Secrets and variables → Actions → New repository secret**.
+
 ### Option 3: GitHub Codespaces
 Open the repo in [GitHub Codespaces](https://github.com/codespaces) and run:
 
