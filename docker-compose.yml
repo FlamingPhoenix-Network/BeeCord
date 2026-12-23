@@ -31,6 +31,7 @@ services:
       PGDATABASE: beecord
       SESSION_SECRET: ${SESSION_SECRET:?Set SESSION_SECRET in a root .env file}
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost,http://localhost:5173,http://localhost:5174}
+      WEBRTC_ICE_SERVERS: "${WEBRTC_ICE_SERVERS:-[]}"
     depends_on:
       beecord-db:
         condition: service_healthy

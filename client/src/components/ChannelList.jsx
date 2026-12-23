@@ -2,15 +2,20 @@ import { useApp } from "../context/AppContext";
 import { useSocket } from "../context/SocketContext";
 import { useLocation, useEffect, useState } from "../router";
 import { get } from "../api";
+import ChannelManagementModal from "./ChannelManagementModal";
 
 export default function ChannelList() {
   const {
     channels,
     setChannels,
+    categories,
+    setCategories,
     selectedChannelId,
     setSelectedChannelId,
     servers,
     createInvite,
+    channelPanelOpen,
+    setChannelPanelOpen,
   } = useApp();
   const socket = useSocket();
   const location = useLocation();
@@ -18,10 +23,13 @@ export default function ChannelList() {
   const [inviteError, setInviteError] = useState("");
   const [channelError, setChannelError] = useState("");
   const [channelsLoading, setChannelsLoading] = useState(false);
+  const [collapsed, setCollapsed] = useState({});
+  const [modal, setModal] = useState(null);
 
   const inDM = location.pathname.startsWith("/dm/");
   const sid = location.pathname.match(/^\/servers\/([^/]+)/)?.[1];
   const server = servers.find((item) => item.id === sid);
+  const selectedChannelType = channels.find((channel) => channel.id === selectedChannelId)?.type;
 
   useEffect(() => {
     if (!sid) return;
@@ -29,35 +37,54 @@ export default function ChannelList() {
     setChannelsLoading(true);
     setChannelError("");
     setChannels([]);
-    get(`/servers/${sid}/channels`)
-      .then((list) => {
+    const loadStructure = async (showLoading = false) => {
+      if (showLoading) setChannelsLoading(true);
+      try {
+        const [channelList, categoryList] = await Promise.all([
+          get(`/servers/${sid}/channels`),
+          get(`/servers/${sid}/categories`),
+        ]);
         if (!active) return;
-        setChannels(list);
-        const preferred = list.find((channel) => channel.type === "text") || list[0];
+        setChannels(channelList);
+        setCategories(categoryList);
+        setCollapsed((previous) => Object.fromEntries(
+          Object.entries(previous).filter(([key]) => (
+            key === "uncategorized" || categoryList.some((category) => category.id === key)
+          ))
+        ));
+        const preferred = channelList.find((channel) => channel.type === "text") || channelList[0];
         setSelectedChannelId((current) => (
-          current && list.some((channel) => channel.id === current)
+          current && channelList.some((channel) => channel.id === current)
             ? current
             : preferred?.id || null
         ));
-      })
-      .catch((error) => {
+      } catch (error) {
         if (active) setChannelError(error.message);
-      })
-      .finally(() => {
-        if (active) setChannelsLoading(false);
-      });
+      } finally {
+        if (active && showLoading) setChannelsLoading(false);
+      }
+    };
+    const structureUpdated = ({ serverId }) => {
+      if (serverId === sid) loadStructure();
+    };
+    loadStructure(true);
+    socket.on("server_structure_updated", structureUpdated);
     return () => {
       active = false;
+      socket.off("server_structure_updated", structureUpdated);
     };
-  }, [sid, setChannels, setSelectedChannelId, socket]);
+  }, [sid, setChannels, setCategories, setSelectedChannelId, socket]);
 
   useEffect(() => {
-    if (!socket || !selectedChannelId) return;
+    if (!socket || !selectedChannelId || selectedChannelType !== "text") return;
     const join = () => socket.emit("join_channel", selectedChannelId);
     if (socket.connected) join();
     socket.on("connect", join);
-    return () => socket.off("connect", join);
-  }, [socket, selectedChannelId]);
+    return () => {
+      socket.off("connect", join);
+      socket.emit("leave_channel", selectedChannelId);
+    };
+  }, [socket, selectedChannelId, selectedChannelType]);
 
   async function handleCreateInvite() {
     setInviteError("");
@@ -77,53 +104,164 @@ export default function ChannelList() {
 
   if (!sid) return null;
 
-  return (
-    <aside className={`hidden w-60 flex-shrink-0 flex-col border-r border-slate-800/80 bg-slate-900/70 md:flex ${inDM ? "md:hidden" : ""}`}>
-      <div className="border-b border-slate-800/80 px-4 py-4">
-        <p className="truncate text-xs font-semibold uppercase tracking-[0.16em] text-slate-500">Server</p>
-        <div className="mt-2 flex items-center gap-2">
-          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-amber-400/10 text-sm font-bold text-amber-300">
-            {server?.name?.charAt(0).toUpperCase() || "#"}
-          </div>
-          <span className="truncate text-sm font-semibold text-slate-100">{server?.name || "Loading server…"}</span>
-        </div>
-        <div className="mt-4 flex items-center gap-2">
-          <span className="text-xs font-semibold uppercase tracking-wider text-slate-400">Channels</span>
-        {["owner", "admin", "moderator"].includes(server?.currentRole) && (
-            <button onClick={handleCreateInvite} className="ml-auto rounded-lg px-2.5 py-1 text-xs font-medium text-slate-400 transition-colors hover:bg-slate-800 hover:text-amber-200" title="Create invite">Invite</button>
-        )}
-        </div>
-      </div>
-      {(inviteLink || inviteError) && (
-        <div className="border-b border-slate-800 px-3 py-2 text-xs">
-          {inviteLink && <p className="break-all text-bee-300">{inviteLink}</p>}
-          {inviteError && <p role="alert" className="mt-1 text-red-300">{inviteError}</p>}
-        </div>
-      )}
-      {channelError && <p role="alert" className="px-3 py-2 text-xs text-red-300">{channelError}</p>}
+  const channelGroups = [
+    { id: null, name: "Channels", channels: channels.filter((channel) => !channel.categoryId) },
+    ...categories.map((category) => ({
+      ...category,
+      channels: channels.filter((channel) => channel.categoryId === category.id),
+    })),
+  ];
 
-      <div className="flex-1 space-y-1 overflow-y-auto px-2 py-3">
-        {channelsLoading && <p className="px-3 py-3 text-xs text-slate-500">Loading channels…</p>}
-        {channels.map((channel) => {
-          const active = channel.id === selectedChannelId;
-          return (
+  return (
+    <>
+      {!inDM && channelPanelOpen && (
+        <button
+          aria-label="Close channel list"
+          className="absolute inset-0 z-30 bg-black/60 md:hidden"
+          onClick={() => setChannelPanelOpen(false)}
+        />
+      )}
+      <aside className={`${
+        inDM ? "hidden" : channelPanelOpen
+          ? "absolute inset-y-0 left-0 z-40 flex w-64 flex-shrink-0 flex-col border-r border-slate-800/80 bg-discord-sidebar shadow-2xl md:relative md:inset-auto md:z-auto md:w-60 md:shadow-none"
+          : "hidden w-60 flex-shrink-0 flex-col border-r border-slate-800/80 bg-discord-sidebar md:flex"
+      }`}>
+        <div className="border-b border-slate-800/80 px-4 py-3 shadow-sm">
+          <div className="flex items-center gap-2">
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-amber-400/10 text-sm font-bold text-amber-300">
+              {server?.name?.charAt(0).toUpperCase() || "#"}
+            </div>
+            <div className="min-w-0 flex-1">
+              <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-500">Server</p>
+              <h2 className="truncate text-sm font-semibold text-slate-100">{server?.name || "Loading server…"}</h2>
+            </div>
             <button
-              key={channel.id}
-              onClick={() => {
-                setSelectedChannelId(channel.id);
-                socket.emit("join_channel", channel.id);
-              }}
-              className={`flex w-full items-center gap-3 rounded-xl border-l-2 px-3 py-2.5 text-left text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 ${active ? "border-amber-400 bg-amber-400/10 text-amber-200" : "border-transparent text-slate-400 hover:bg-slate-800/80 hover:text-white"}`}
-            >
-              <div className="w-5 h-5 rounded-sm bg-slate-600 flex items-center justify-center text-[10px] text-white">#</div>
-              <span className="truncate">{channel.name}</span>
-            </button>
-          );
-        })}
-        {!channelsLoading && !channelError && channels.length === 0 && (
-          <p className="px-3 py-3 text-xs leading-relaxed text-slate-500">No channels yet. Create one to start a conversation.</p>
+              type="button"
+              className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white md:hidden"
+              aria-label="Close channel list"
+              onClick={() => setChannelPanelOpen(false)}
+            >×</button>
+          </div>
+          <div className="mt-3 flex gap-2">
+            <button
+              type="button"
+              onClick={() => setModal({ kind: "channel", categoryId: "" })}
+              className="flex-1 rounded-lg bg-slate-800/80 px-2 py-1.5 text-xs font-medium text-slate-300 transition-colors hover:bg-slate-700 hover:text-white"
+            >+ Channel</button>
+            <button
+              type="button"
+              onClick={() => setModal({ kind: "category" })}
+              className="flex-1 rounded-lg bg-slate-800/80 px-2 py-1.5 text-xs font-medium text-slate-300 transition-colors hover:bg-slate-700 hover:text-white"
+            >+ Category</button>
+            {["owner", "admin", "moderator"].includes(server?.currentRole) && (
+              <button
+                type="button"
+                onClick={handleCreateInvite}
+                className="rounded-lg bg-slate-800/80 px-2 py-1.5 text-xs font-medium text-slate-300 transition-colors hover:bg-slate-700 hover:text-white"
+                title="Create invite"
+              >Invite</button>
+            )}
+          </div>
+        </div>
+        {(inviteLink || inviteError) && (
+          <div className="border-b border-slate-800 px-3 py-2 text-xs">
+            {inviteLink && <p className="break-all text-bee-300">{inviteLink}</p>}
+            {inviteError && <p role="alert" className="mt-1 text-red-300">{inviteError}</p>}
+          </div>
         )}
-      </div>
-    </aside>
+        {channelError && <p role="alert" className="px-3 py-2 text-xs text-red-300">{channelError}</p>}
+
+        <div className="flex-1 space-y-2 overflow-y-auto px-2 py-3">
+          {channelsLoading && <p className="px-3 py-3 text-xs text-slate-500">Loading channels…</p>}
+          {channelGroups.map((group) => (
+            <section key={group.id || "uncategorized"}>
+              <div className="group flex items-center gap-1 px-1">
+                <button
+                  type="button"
+                  className="flex min-w-0 flex-1 items-center gap-1 rounded px-1 py-1 text-left text-[11px] font-bold uppercase tracking-wide text-slate-400 hover:text-slate-200"
+                  aria-expanded={!collapsed[group.id || "uncategorized"]}
+                  onClick={() => setCollapsed((previous) => ({
+                    ...previous,
+                    [group.id || "uncategorized"]: !previous[group.id || "uncategorized"],
+                  }))}
+                >
+                  <span className="w-3 text-[10px]">{collapsed[group.id || "uncategorized"] ? "›" : "⌄"}</span>
+                  <span className="truncate">{group.name}</span>
+                </button>
+                {group.id && (
+                  <button
+                    type="button"
+                    className="rounded px-1.5 py-0.5 text-slate-500 hover:bg-slate-700 hover:text-white"
+                    aria-label={`Add channel to ${group.name}`}
+                    title={`Add channel to ${group.name}`}
+                    onClick={() => setModal({ kind: "channel", categoryId: group.id })}
+                  >+</button>
+                )}
+                {group.id && (
+                  <button
+                    type="button"
+                    className="rounded px-1.5 py-0.5 text-slate-500 hover:bg-slate-700 hover:text-white"
+                    aria-label={`Edit ${group.name}`}
+                    title={`Edit ${group.name}`}
+                    onClick={() => setModal({ kind: "category", entity: group })}
+                  >···</button>
+                )}
+              </div>
+              {!collapsed[group.id || "uncategorized"] && (
+                <div className="mt-1 space-y-0.5">
+                  {group.channels.map((channel) => {
+                    const active = channel.id === selectedChannelId;
+                    return (
+                      <div
+                        key={channel.id}
+                        className={`group flex items-center rounded-md ${
+                          active ? "bg-slate-700/80 text-white" : "text-slate-400 hover:bg-slate-800/80 hover:text-slate-100"
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedChannelId(channel.id);
+                            setChannelPanelOpen(false);
+                          }}
+                          aria-current={active ? "page" : undefined}
+                          className="flex min-w-0 flex-1 items-center gap-2 px-2 py-1.5 text-left text-sm"
+                        >
+                          <span className={`w-4 shrink-0 text-center text-base leading-none ${active ? "text-slate-200" : "text-slate-500"}`}>
+                            {channel.type === "voice" ? "◖" : "#"}
+                          </span>
+                          <span className="truncate">{channel.name}</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="mr-1 rounded p-1 text-slate-500 opacity-0 transition-opacity hover:bg-slate-600 hover:text-white focus:opacity-100 group-hover:opacity-100"
+                          aria-label={`Edit ${channel.name}`}
+                          title={`Edit ${channel.name}`}
+                          onClick={() => setModal({ kind: "channel", entity: channel })}
+                        >···</button>
+                      </div>
+                    );
+                  })}
+                  {!group.channels.length && (
+                    <p className="px-7 py-1 text-xs text-slate-600">No channels</p>
+                  )}
+                </div>
+              )}
+            </section>
+          ))}
+          {!channelsLoading && !channelError && channels.length === 0 && categories.length === 0 && (
+            <p className="px-3 py-3 text-xs leading-relaxed text-slate-500">Create a channel or category to start your server.</p>
+          )}
+        </div>
+      </aside>
+      {modal && (
+        <ChannelManagementModal
+          serverId={sid}
+          categories={categories}
+          details={modal}
+          onClose={() => setModal(null)}
+        />
+      )}
+    </>
   );
 }

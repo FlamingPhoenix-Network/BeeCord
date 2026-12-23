@@ -106,6 +106,16 @@ export default function AuthPage() {
             {submitting ? "Please wait…" : mode === "register" ? "Create account" : "Sign in"}
           </button>
         </form>
+        <p className="mt-5 text-center text-xs leading-relaxed text-slate-500">
+          See the public{" "}
+          <a
+            className="text-amber-300 underline underline-offset-2 hover:text-amber-200"
+            href={`${import.meta.env.BASE_URL}policy.html`}
+          >
+            Privacy &amp; Community Policy
+          </a>
+          .
+        </p>
       </section>
     </main>
   );

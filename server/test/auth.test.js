@@ -289,10 +289,45 @@ test("login verifies the password and server identity is authoritative for messa
   await secondAgent.get(`/api/servers/${serverId}/channels`).expect(403);
   await postWithCsrf(secondAgent, `/api/invites/${invite.body.code}/join`, {});
   await secondAgent.get(`/api/servers/${serverId}/channels`).expect(200);
+  const category = await postWithCsrf(secondAgent, `/api/servers/${serverId}/categories`, {
+    name: "Hangout",
+  }, 201);
+  const voiceChannel = await postWithCsrf(secondAgent, `/api/servers/${serverId}/channels`, {
+    name: "voice-lounge",
+    type: "voice",
+    categoryId: category.body.id,
+  }, 201);
+  await patchWithCsrf(secondAgent, `/api/servers/${serverId}/channels/${voiceChannel.body.id}`, {
+    name: "voice-chat",
+    categoryId: category.body.id,
+  });
+  const categorizedChannels = await firstAgent.get(`/api/servers/${serverId}/channels`).expect(200);
+  assert(categorizedChannels.body.some((channel) => (
+    channel.id === voiceChannel.body.id && channel.name === "voice-chat" && channel.categoryId === category.body.id
+  )));
+  await firstAgent.get(`/api/channels/${voiceChannel.body.id}/messages`).expect(400);
 
   const firstSocket = await connectAuthenticatedSocket(firstAccount.cookie);
   const secondSocket = await connectAuthenticatedSocket(secondAccount.cookie);
   try {
+    assert.deepEqual(await emitAck(firstSocket, "join_voice", voiceChannel.body.id), {
+      ok: true,
+      participants: [],
+      iceServers: [],
+    });
+    const secondJoined = new Promise((resolve) => firstSocket.once("voice_user_joined", resolve));
+    const secondVoice = await emitAck(secondSocket, "join_voice", voiceChannel.body.id);
+    assert(secondVoice.participants.some((participant) => participant.id === firstAccount.user.id));
+    assert.equal((await secondJoined).id, secondAccount.user.id);
+    const relayedSignal = new Promise((resolve) => firstSocket.once("voice_signal", resolve));
+    secondSocket.emit("voice_signal", {
+      toUserId: firstAccount.user.id,
+      signal: { description: { type: "offer", sdp: "test-offer" } },
+    });
+    const receivedSignal = await relayedSignal;
+    assert.equal(receivedSignal.fromUserId, secondAccount.user.id);
+    assert.equal(receivedSignal.signal.description.sdp, "test-offer");
+
     assert.deepEqual(await emitAck(firstSocket, "join_channel", channelId), { ok: true });
     assert.deepEqual(await emitAck(secondSocket, "join_channel", channelId), { ok: true });
     const sent = await emitAck(firstSocket, "send_message", {

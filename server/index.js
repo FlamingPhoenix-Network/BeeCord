@@ -23,6 +23,23 @@ const allowedOrigins = (process.env.CORS_ORIGINS || "http://localhost:5173,http:
   .map((origin) => origin.trim())
   .filter(Boolean);
 
+let voiceIceServers = [];
+if (process.env.WEBRTC_ICE_SERVERS) {
+  try {
+    voiceIceServers = JSON.parse(process.env.WEBRTC_ICE_SERVERS);
+  } catch (error) {
+    throw new Error("WEBRTC_ICE_SERVERS must be valid JSON", { cause: error });
+  }
+  if (!Array.isArray(voiceIceServers) || voiceIceServers.some((server) => (
+    !server || typeof server !== "object" ||
+    !(typeof server.urls === "string" || (
+      Array.isArray(server.urls) && server.urls.every((url) => typeof url === "string")
+    ))
+  ))) {
+    throw new Error("WEBRTC_ICE_SERVERS must be an array of ICE server objects with URL values");
+  }
+}
+
 const app = express();
 if (isProduction) app.set("trust proxy", 1);
 app.use(cors({
@@ -77,6 +94,10 @@ function httpError(status, message) {
   const error = new Error(message);
   error.status = status;
   return error;
+}
+
+function emitServerStructureUpdated(serverId) {
+  io.emit("server_structure_updated", { serverId });
 }
 
 function publicUser(user) {
@@ -193,7 +214,7 @@ function requireServerRole(...allowedRoles) {
 
 async function requireChannelMember(userId, channelId) {
   const result = await pool.query(
-    `SELECT c.id, c.server_id
+    `SELECT c.id, c.server_id, c.type
      FROM channels c
      LEFT JOIN server_members sm ON sm.server_id = c.server_id AND sm.user_id = $2
      JOIN users u ON u.id = $2
@@ -538,8 +559,9 @@ app.post("/api/servers", requireAuth, requireCsrf, asyncRoute(async (req, res) =
 
 app.get("/api/servers/:serverId/channels", requireAuth, requireServerRole("owner", "admin", "moderator", "member"), asyncRoute(async (req, res) => {
   const result = await pool.query(
-    `SELECT id, server_id, name, type, topic, created_at
-     FROM channels WHERE server_id = $1 ORDER BY created_at`,
+    `SELECT id, server_id, name, type, topic, category_id, position, created_at
+     FROM channels WHERE server_id = $1
+     ORDER BY category_id NULLS FIRST, position, created_at`,
     [req.params.serverId]
   );
   res.json(result.rows.map((row) => ({
@@ -548,36 +570,205 @@ app.get("/api/servers/:serverId/channels", requireAuth, requireServerRole("owner
     name: row.name,
     type: row.type,
     topic: row.topic,
+    categoryId: row.category_id,
+    position: row.position,
     createdAt: row.created_at,
   })));
 }));
 
-app.post("/api/servers/:serverId/channels", requireAuth, requireCsrf, requireServerRole("owner", "admin", "moderator"), asyncRoute(async (req, res) => {
+app.get("/api/servers/:serverId/categories", requireAuth, requireServerRole("owner", "admin", "moderator", "member"), asyncRoute(async (req, res) => {
+  const result = await pool.query(
+    `SELECT id, server_id, name, position, created_at
+     FROM server_categories WHERE server_id = $1
+     ORDER BY position, created_at`,
+    [req.params.serverId]
+  );
+  res.json(result.rows.map((row) => ({
+    id: row.id,
+    serverId: row.server_id,
+    name: row.name,
+    position: row.position,
+    createdAt: row.created_at,
+  })));
+}));
+
+app.post("/api/servers/:serverId/categories", requireAuth, requireCsrf, requireServerRole("owner", "admin", "moderator", "member"), asyncRoute(async (req, res) => {
+  const name = typeof req.body.name === "string" ? req.body.name.trim() : "";
+  if (!validText(name, 100)) throw httpError(400, "Category name must be 1-100 characters");
+  const result = await pool.query(
+    `INSERT INTO server_categories (id, server_id, name, position)
+     VALUES (
+       $1, $2, $3,
+       (SELECT COALESCE(MAX(position) + 1, 0) FROM server_categories WHERE server_id = $2)
+     )
+     RETURNING id, server_id, name, position, created_at`,
+    [crypto.randomUUID(), req.params.serverId, name]
+  );
+  const row = result.rows[0];
+  emitServerStructureUpdated(row.server_id);
+  res.status(201).json({
+    id: row.id,
+    serverId: row.server_id,
+    name: row.name,
+    position: row.position,
+    createdAt: row.created_at,
+  });
+}));
+
+app.patch("/api/servers/:serverId/categories/:categoryId", requireAuth, requireCsrf, requireServerRole("owner", "admin", "moderator", "member"), asyncRoute(async (req, res) => {
+  const name = typeof req.body.name === "string" ? req.body.name.trim() : "";
+  if (!validText(name, 100)) throw httpError(400, "Category name must be 1-100 characters");
+  const result = await pool.query(
+    `UPDATE server_categories SET name = $1
+     WHERE id = $2 AND server_id = $3
+     RETURNING id, server_id, name, position, created_at`,
+    [name, req.params.categoryId, req.params.serverId]
+  );
+  if (!result.rowCount) throw httpError(404, "Category not found");
+  const row = result.rows[0];
+  emitServerStructureUpdated(row.server_id);
+  res.json({
+    id: row.id,
+    serverId: row.server_id,
+    name: row.name,
+    position: row.position,
+    createdAt: row.created_at,
+  });
+}));
+
+app.delete("/api/servers/:serverId/categories/:categoryId", requireAuth, requireCsrf, requireServerRole("owner", "admin", "moderator", "member"), asyncRoute(async (req, res) => {
+  const result = await pool.query(
+    "DELETE FROM server_categories WHERE id = $1 AND server_id = $2 RETURNING id",
+    [req.params.categoryId, req.params.serverId]
+  );
+  if (!result.rowCount) throw httpError(404, "Category not found");
+  emitServerStructureUpdated(req.params.serverId);
+  res.json({ ok: true });
+}));
+
+app.post("/api/servers/:serverId/channels", requireAuth, requireCsrf, requireServerRole("owner", "admin", "moderator", "member"), asyncRoute(async (req, res) => {
   const name = typeof req.body.name === "string" ? req.body.name.trim() : "";
   const topic = typeof req.body.topic === "string" ? req.body.topic.trim() : "";
   const type = req.body.type || "text";
   if (!validText(name, 100) || topic.length > 500 || !["text", "voice"].includes(type)) {
     throw httpError(400, "Invalid channel details");
   }
+  const categoryId = req.body.categoryId === undefined || req.body.categoryId === ""
+    ? null
+    : req.body.categoryId;
+  if (categoryId !== null) {
+    if (typeof categoryId !== "string") throw httpError(400, "Invalid channel category");
+    const category = await pool.query(
+      "SELECT id FROM server_categories WHERE id = $1 AND server_id = $2",
+      [categoryId, req.params.serverId]
+    );
+    if (!category.rowCount) throw httpError(400, "Category does not belong to this server");
+  }
   const result = await pool.query(
-    `INSERT INTO channels (id, server_id, name, type, topic)
-     VALUES ($1, $2, $3, $4, $5)
-     RETURNING id, server_id, name, type, topic, created_at`,
-    [crypto.randomUUID(), req.params.serverId, name, type, topic]
+    `INSERT INTO channels (id, server_id, name, type, topic, category_id, position)
+     VALUES (
+       $1, $2, $3, $4, $5, $6,
+       (SELECT COALESCE(MAX(position) + 1, 0) FROM channels
+        WHERE server_id = $2 AND category_id IS NOT DISTINCT FROM $6)
+     )
+     RETURNING id, server_id, name, type, topic, category_id, position, created_at`,
+    [crypto.randomUUID(), req.params.serverId, name, type, topic, categoryId]
   );
   const row = result.rows[0];
+  emitServerStructureUpdated(row.server_id);
   res.status(201).json({
     id: row.id,
     serverId: row.server_id,
     name: row.name,
     type: row.type,
     topic: row.topic,
+    categoryId: row.category_id,
+    position: row.position,
     createdAt: row.created_at,
   });
 }));
 
+app.patch("/api/servers/:serverId/channels/:channelId", requireAuth, requireCsrf, requireServerRole("owner", "admin", "moderator", "member"), asyncRoute(async (req, res) => {
+  const current = await pool.query(
+    `SELECT id, name, type, topic, category_id
+     FROM channels WHERE id = $1 AND server_id = $2`,
+    [req.params.channelId, req.params.serverId]
+  );
+  if (!current.rowCount) throw httpError(404, "Channel not found");
+  const channel = current.rows[0];
+  const name = req.body.name === undefined ? channel.name
+    : typeof req.body.name === "string" ? req.body.name.trim() : "";
+  const type = req.body.type === undefined ? channel.type : req.body.type;
+  const topic = req.body.topic === undefined ? channel.topic
+    : typeof req.body.topic === "string" ? req.body.topic.trim() : null;
+  const categoryId = req.body.categoryId === undefined ? channel.category_id
+    : req.body.categoryId === "" || req.body.categoryId === null ? null : req.body.categoryId;
+  if (!validText(name, 100) || !["text", "voice"].includes(type) || topic === null || topic.length > 500) {
+    throw httpError(400, "Invalid channel details");
+  }
+  if (categoryId !== null) {
+    if (typeof categoryId !== "string") throw httpError(400, "Invalid channel category");
+    const category = await pool.query(
+      "SELECT id FROM server_categories WHERE id = $1 AND server_id = $2",
+      [categoryId, req.params.serverId]
+    );
+    if (!category.rowCount) throw httpError(400, "Category does not belong to this server");
+  }
+  const result = await pool.query(
+    `UPDATE channels
+     SET name = $1, topic = $2, type = $3, category_id = $4::uuid,
+         position = CASE WHEN $4::uuid IS DISTINCT FROM $5 THEN
+           (SELECT COALESCE(MAX(position) + 1, 0) FROM channels
+            WHERE server_id = $6 AND category_id IS NOT DISTINCT FROM $4::uuid)
+           ELSE position END
+     WHERE id = $7 AND server_id = $6
+     RETURNING id, server_id, name, type, topic, category_id, position, created_at`,
+    [name, topic, type, categoryId, channel.category_id, req.params.serverId, req.params.channelId]
+  );
+  const row = result.rows[0];
+  if (channel.type !== type) {
+    if (channel.type === "voice") {
+      for (const socket of await io.in(`voice:${req.params.channelId}`).fetchSockets()) {
+        await leaveVoice(socket);
+      }
+    }
+    for (const socket of await io.in(`channel:${req.params.channelId}`).fetchSockets()) {
+      socket.leave(`channel:${req.params.channelId}`);
+    }
+  }
+  emitServerStructureUpdated(row.server_id);
+  res.json({
+    id: row.id,
+    serverId: row.server_id,
+    name: row.name,
+    type: row.type,
+    topic: row.topic,
+    categoryId: row.category_id,
+    position: row.position,
+    createdAt: row.created_at,
+  });
+}));
+
+app.delete("/api/servers/:serverId/channels/:channelId", requireAuth, requireCsrf, requireServerRole("owner", "admin", "moderator", "member"), asyncRoute(async (req, res) => {
+  const result = await pool.query(
+    "DELETE FROM channels WHERE id = $1 AND server_id = $2 RETURNING id",
+    [req.params.channelId, req.params.serverId]
+  );
+  if (!result.rowCount) throw httpError(404, "Channel not found");
+  for (const socket of await io.in(`voice:${req.params.channelId}`).fetchSockets()) {
+    socket.emit("voice_error", { error: "This voice channel was deleted" });
+    await leaveVoice(socket);
+  }
+  for (const socket of await io.in(`channel:${req.params.channelId}`).fetchSockets()) {
+    socket.leave(`channel:${req.params.channelId}`);
+  }
+  emitServerStructureUpdated(req.params.serverId);
+  res.json({ ok: true });
+}));
+
 app.get("/api/channels/:channelId/messages", requireAuth, asyncRoute(async (req, res) => {
-  await requireChannelMember(req.user.id, req.params.channelId);
+  const channel = await requireChannelMember(req.user.id, req.params.channelId);
+  if (channel.type !== "text") throw httpError(400, "Voice channels do not contain text messages");
   const result = await pool.query(
     `SELECT m.id, m.channel_id, m.user_id, u.username, u.display_name, u.avatar_url, m.content, m.created_at
      FROM channel_messages m JOIN users u ON u.id = m.user_id
@@ -598,6 +789,7 @@ app.get("/api/channels/:channelId/messages", requireAuth, asyncRoute(async (req,
 
 app.delete("/api/channels/:channelId/messages/:messageId", requireAuth, requireCsrf, asyncRoute(async (req, res) => {
   const channel = await requireChannelMember(req.user.id, req.params.channelId);
+  if (channel.type !== "text") throw httpError(400, "Voice channels do not contain text messages");
   const result = await pool.query(
     `SELECT m.user_id, sm.role
      FROM channel_messages m
@@ -849,9 +1041,11 @@ app.delete("/api/servers/:serverId/bans/:userId", requireAuth, requireCsrf, requ
 
 async function removeUserFromServerRooms(serverId, userId) {
   const channels = await pool.query("SELECT id FROM channels WHERE server_id = $1", [serverId]);
+  const channelIds = new Set(channels.rows.map((channel) => channel.id));
   const sockets = await io.in(`user:${userId}`).fetchSockets();
   for (const socket of sockets) {
     for (const channel of channels.rows) socket.leave(`channel:${channel.id}`);
+    if (channelIds.has(socket.data.voiceChannelId)) await leaveVoice(socket);
   }
 }
 
@@ -893,6 +1087,16 @@ function presenceList() {
   }));
 }
 
+async function leaveVoice(socket) {
+  const channelId = socket.data.voiceChannelId;
+  if (!channelId) return;
+  socket.data.voiceChannelId = null;
+  socket.leave(`voice:${channelId}`);
+  socket.to(`voice:${channelId}`).emit("voice_user_left", {
+    userId: socket.data.user.id,
+  });
+}
+
 function enforceMessageLimit(userId) {
   const now = Date.now();
   const recent = (messageTimes.get(userId) || []).filter((timestamp) => now - timestamp < 10000);
@@ -912,13 +1116,109 @@ io.on("connection", (socket) => {
   socket.on("get_presence", () => socket.emit("users", presenceList()));
 
   socket.on("join_channel", async (channelId, acknowledge = () => {}) => {
+    const requestId = crypto.randomUUID();
+    socket.data.channelJoinRequestId = requestId;
+    socket.data.channelJoinChannelId = channelId;
+    if (socket.data.textChannelId) socket.leave(`channel:${socket.data.textChannelId}`);
+    socket.data.textChannelId = null;
     try {
       if (typeof channelId !== "string") throw httpError(400, "Invalid channel");
-      await requireChannelMember(user.id, channelId);
+      const channel = await requireChannelMember(user.id, channelId);
+      if (channel.type !== "text") throw httpError(400, "Voice channels cannot be joined as text channels");
+      if (socket.data.channelJoinRequestId !== requestId) {
+        throw httpError(409, "Channel join was cancelled");
+      }
       socket.join(`channel:${channelId}`);
+      socket.data.textChannelId = channelId;
+      socket.data.channelJoinChannelId = null;
+      socket.data.channelJoinRequestId = null;
       acknowledge({ ok: true });
     } catch (error) {
+      if (socket.data.channelJoinRequestId === requestId) {
+        socket.data.channelJoinRequestId = null;
+        socket.data.channelJoinChannelId = null;
+      }
       acknowledge({ error: error.status ? error.message : "Unable to join channel" });
+    }
+  });
+
+  socket.on("leave_channel", (channelId) => {
+    if (typeof channelId !== "string") return;
+    socket.leave(`channel:${channelId}`);
+    if (socket.data.textChannelId === channelId || socket.data.channelJoinChannelId === channelId) {
+      socket.data.textChannelId = null;
+      socket.data.channelJoinChannelId = null;
+      socket.data.channelJoinRequestId = null;
+    }
+  });
+
+  socket.on("join_voice", async (channelId, acknowledge = () => {}) => {
+    const requestId = crypto.randomUUID();
+    socket.data.voiceJoinRequestId = requestId;
+    try {
+      if (typeof channelId !== "string") throw httpError(400, "Invalid voice channel");
+      const channel = await requireChannelMember(user.id, channelId);
+      if (channel.type !== "voice") throw httpError(400, "This is not a voice channel");
+      await leaveVoice(socket);
+      const room = `voice:${channelId}`;
+      const existingSockets = await io.in(room).fetchSockets();
+      if (socket.data.voiceJoinRequestId !== requestId) {
+        throw httpError(409, "Voice join was cancelled");
+      }
+      const participants = existingSockets.map((peer) => ({
+        id: peer.data.user.id,
+        displayName: peer.data.user.displayName,
+        username: peer.data.user.username,
+        avatarUrl: peer.data.user.avatarUrl,
+      }));
+      socket.join(room);
+      socket.data.voiceChannelId = channelId;
+      socket.data.voiceJoinRequestId = null;
+      socket.to(room).emit("voice_user_joined", {
+        id: socket.data.user.id,
+        displayName: socket.data.user.displayName,
+        username: socket.data.user.username,
+        avatarUrl: socket.data.user.avatarUrl,
+      });
+      acknowledge({ ok: true, participants, iceServers: voiceIceServers });
+    } catch (error) {
+      acknowledge({ error: error.status ? error.message : "Unable to join voice channel" });
+    }
+  });
+
+  socket.on("leave_voice", () => {
+    socket.data.voiceJoinRequestId = null;
+    leaveVoice(socket).catch((error) => {
+      console.error("Could not leave voice channel:", error);
+    });
+  });
+
+  socket.on("voice_signal", async (payload = {}) => {
+    try {
+      const channelId = socket.data.voiceChannelId;
+      const signal = payload?.signal;
+      if (
+        !channelId ||
+        typeof payload?.toUserId !== "string" ||
+        !signal ||
+        typeof signal !== "object" ||
+        Array.isArray(signal) ||
+        !["description", "candidate"].some((key) => Object.hasOwn(signal, key))
+      ) {
+        throw httpError(400, "Invalid voice signal");
+      }
+      const peers = await io.in(`voice:${channelId}`).fetchSockets();
+      const target = peers.find((peer) => (
+        peer.data.voiceChannelId === channelId && peer.data.user.id === payload.toUserId
+      ));
+      target?.emit("voice_signal", {
+        fromUserId: user.id,
+        fromDisplayName: socket.data.user.displayName,
+        signal,
+      });
+    } catch (error) {
+      console.error("Could not relay voice signal:", error);
+      socket.emit("voice_error", { error: "Voice connection signal could not be delivered" });
     }
   });
 
@@ -942,7 +1242,8 @@ io.on("connection", (socket) => {
       const { channelId, content } = payload;
       if (typeof content !== "string" || !validText(content, 2000)) throw httpError(400, "Message must be 1-2000 characters");
       enforceMessageLimit(user.id);
-      await requireChannelMember(user.id, channelId);
+      const channel = await requireChannelMember(user.id, channelId);
+      if (channel.type !== "text") throw httpError(400, "Voice channels do not accept text messages");
       const result = await pool.query(
         `INSERT INTO channel_messages (id, channel_id, user_id, content)
          VALUES ($1, $2, $3, $4)
@@ -1008,7 +1309,8 @@ io.on("connection", (socket) => {
       const lastTyping = typingTimes.get(user.id) || 0;
       if (Date.now() - lastTyping < 750) return;
       typingTimes.set(user.id, Date.now());
-      await requireChannelMember(user.id, channelId);
+      const channel = await requireChannelMember(user.id, channelId);
+      if (channel.type !== "text") throw httpError(400, "Voice channels do not have typing indicators");
       socket.to(`channel:${channelId}`).emit("typing", {
         channelId,
         userId: user.id,
@@ -1021,6 +1323,12 @@ io.on("connection", (socket) => {
   });
 
   socket.on("disconnect", () => {
+    socket.data.voiceJoinRequestId = null;
+    if (socket.data.voiceChannelId) {
+      socket.to(`voice:${socket.data.voiceChannelId}`).emit("voice_user_left", {
+        userId: user.id,
+      });
+    }
     const presence = onlineSockets.get(user.id);
     if (presence) {
       presence.socketIds.delete(socket.id);

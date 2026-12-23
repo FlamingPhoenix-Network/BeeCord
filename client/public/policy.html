@@ -1,0 +1,249 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#111827">
+    <meta name="description" content="BeeCord privacy information and community guidelines.">
+    <title>Privacy &amp; Community Policy - BeeCord</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        background: #111827;
+        color: #f8fafc;
+        font-synthesis: none;
+        text-rendering: optimizeLegibility;
+      }
+      * { box-sizing: border-box; }
+      body {
+        min-height: 100vh;
+        margin: 0;
+        padding: 24px;
+        background: radial-gradient(ellipse at 50% 0%, #26344a 0, #111827 55%);
+      }
+      main { width: min(100%, 820px); margin: 0 auto; }
+      header { padding: 28px 0 20px; }
+      .brand {
+        margin: 0 0 12px;
+        color: #fbbf24;
+        font-size: .85rem;
+        font-weight: 800;
+        letter-spacing: .18em;
+        text-transform: uppercase;
+      }
+      h1 { margin: 0; font-size: clamp(2rem, 7vw, 3rem); line-height: 1.1; }
+      .updated { margin: 14px 0 0; color: #94a3b8; font-size: .9rem; }
+      .notice {
+        margin: 18px 0 28px;
+        padding: 14px 16px;
+        border: 1px solid #fbbf2440;
+        border-radius: 12px;
+        background: #fbbf2410;
+        color: #e2e8f0;
+        font-size: .9rem;
+        line-height: 1.65;
+      }
+      nav {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 10px 18px;
+        margin: 0 0 32px;
+        padding: 14px 16px;
+        border: 1px solid #334155;
+        border-radius: 12px;
+        background: #0f172a99;
+      }
+      a { color: #fcd34d; text-underline-offset: 3px; }
+      a:hover { color: #fde68a; }
+      nav a { font-size: .9rem; font-weight: 600; }
+      section {
+        margin: 0 0 18px;
+        padding: 22px;
+        border: 1px solid #334155;
+        border-radius: 16px;
+        background: #0f172acc;
+      }
+      h2 { margin: 0 0 12px; font-size: 1.25rem; }
+      h3 { margin: 20px 0 8px; font-size: 1rem; }
+      p, li { color: #cbd5e1; font-size: .96rem; line-height: 1.75; }
+      p { margin: 10px 0; }
+      ul { margin: 8px 0 0; padding-left: 22px; }
+      li + li { margin-top: 6px; }
+      strong { color: #f8fafc; }
+      footer {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        gap: 12px;
+        padding: 24px 2px 10px;
+        color: #94a3b8;
+        font-size: .85rem;
+      }
+      @media (max-width: 520px) {
+        body { padding: 16px; }
+        section { padding: 18px; }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <p class="brand">BeeCord</p>
+        <h1>Privacy &amp; Community Policy</h1>
+        <p class="updated">Last updated: December 23, 2026</p>
+      </header>
+
+      <p class="notice">
+        This page describes the current BeeCord application in plain language. It is an informational
+        policy draft, not legal advice. The operator of this BeeCord instance should review it,
+        provide any required contact details, and adapt it to local law and the services used to
+        host the instance.
+      </p>
+
+      <nav aria-label="Policy sections">
+        <a href="#privacy">Privacy</a>
+        <a href="#information">Information handled</a>
+        <a href="#sharing">Access and service providers</a>
+        <a href="#retention">Storage and choices</a>
+        <a href="#voice">Voice privacy</a>
+        <a href="#community">Community guidelines</a>
+        <a href="#moderation">Moderation</a>
+        <a href="#contact">Contact</a>
+      </nav>
+
+      <section id="privacy">
+        <h2>1. Privacy</h2>
+        <p>
+          BeeCord needs some information to create accounts, keep you signed in, deliver messages,
+          and help server members moderate their communities. BeeCord does not include built-in
+          advertising or analytics features. The operator's hosting, database, and network
+          providers may process technical information under their own terms and retention
+          practices.
+        </p>
+        <p>
+          The web app loads the Inter font from Google Fonts. Loading that font may send technical
+          request information to Google. Profile image and banner URLs are loaded from the hosts
+          chosen by users, which may receive information from browsers that display those images.
+        </p>
+      </section>
+
+      <section id="information">
+        <h2>2. Information handled</h2>
+        <ul>
+          <li>
+            <strong>Account information:</strong> email address, username, and a password hash.
+            Passwords are not stored as plain text.
+          </li>
+          <li>
+            <strong>Profile information:</strong> display name, bio, status, avatar and banner
+            URLs, and badges.
+          </li>
+          <li>
+            <strong>Community activity:</strong> server membership and roles, channels and
+            categories, invites, moderation actions, and messages you send.
+          </li>
+          <li>
+            <strong>Session and security information:</strong> an essential session cookie and
+            information needed to authenticate requests and protect accounts.
+          </li>
+        </ul>
+        <p>
+          Server messages are visible to members of that server. Direct messages are intended for
+          their conversation participants. Other logged-in users may see your public profile
+          details and online status. Do not put information in a profile or message that you do
+          not want its intended audience to see.
+        </p>
+      </section>
+
+      <section id="sharing">
+        <h2>3. Access and service providers</h2>
+        <p>
+          BeeCord processes account and content data to operate the service, show profiles and
+          conversations, and support account or community moderation. The instance operator and
+          the providers they choose to run BeeCord may have access to information stored or
+          processed by their systems. Their services may also generate technical logs, including
+          network or device information; exact practices depend on the deployment.
+        </p>
+        <p>
+          BeeCord does not sell personal information. Information may be disclosed when required
+          by applicable law or when reasonably necessary to protect the service, its users, or
+          their accounts.
+        </p>
+      </section>
+
+      <section id="retention">
+        <h2>4. Storage and your choices</h2>
+        <p>
+          Account, profile, and message data is stored in the instance database. BeeCord does not
+          currently provide self-service account deletion, a personal-data export, or a retention
+          schedule. You can edit profile details and delete messages where the app provides those
+          controls. For an account or data request, contact the instance operator; what can be
+          removed and when depends on that operator and applicable legal requirements.
+        </p>
+        <p>
+          The session cookie is used to keep you signed in and is configured to expire after up
+          to seven days. You can sign out to end your current session.
+        </p>
+      </section>
+
+      <section id="voice">
+        <h2>5. Voice privacy</h2>
+        <p>
+          Voice audio uses peer-to-peer WebRTC between participants; BeeCord does not implement
+          voice recording or store voice audio on its application server. The server handles
+          authenticated voice-room membership and signaling used to establish connections.
+          WebRTC connection details can reveal participants' network addresses to one another.
+          Configured STUN or TURN providers may also process connection information. TURN
+          configuration alone does not guarantee address privacy because BeeCord does not enforce
+          relay-only connections.
+        </p>
+        <p>
+          Microphone access requires a secure browser context such as HTTPS or localhost. You can
+          leave a voice room or revoke microphone permission in your browser or device settings.
+        </p>
+      </section>
+
+      <section id="community">
+        <h2>6. Community guidelines</h2>
+        <p>Use BeeCord in a way that respects other people and the communities you join.</p>
+        <ul>
+          <li>Do not harass, threaten, stalk, or target people with hateful or abusive conduct.</li>
+          <li>Do not share another person's private or identifying information without permission.</li>
+          <li>Do not spam, scam, impersonate others, or disrupt the service or a community.</li>
+          <li>Do not use BeeCord to distribute malware, facilitate unlawful activity, or evade security controls.</li>
+          <li>Respect the rules and moderation decisions of each server you join.</li>
+          <li>Only share content you have the right to share and that is appropriate for its audience.</li>
+        </ul>
+      </section>
+
+      <section id="moderation">
+        <h2>7. Moderation and service changes</h2>
+        <p>
+          Server owners and moderators can manage their servers and moderate membership according
+          to their server's rules. BeeCord's system administrator can take action against accounts
+          to protect the service. BeeCord may restrict or suspend access for policy violations,
+          abuse, or security reasons. There is no in-app appeal or reporting workflow at this time;
+          contact the instance operator using the contact method they provide.
+        </p>
+        <p>
+          This policy may be updated as the application or its deployment changes. The date above
+          indicates when this page was last revised.
+        </p>
+      </section>
+
+      <section id="contact">
+        <h2>8. Contact</h2>
+        <p>
+          No support email has been published on this page. Contact the administrator or operator
+          of the BeeCord instance you use through the contact method they provide.
+        </p>
+      </section>
+
+      <footer>
+        <span>BeeCord</span>
+        <a href="./">Back to BeeCord</a>
+      </footer>
+    </main>
+  </body>
+</html>

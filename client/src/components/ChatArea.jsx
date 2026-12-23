@@ -3,6 +3,7 @@ import { useSocket } from "../context/SocketContext";
 import { useLocation, useEffect, useState, useRef } from "../router";
 import { del, get } from "../api";
 import Message from "./Message";
+import VoiceChannel from "./VoiceChannel";
 
 export default function ChatArea() {
   const {
@@ -12,6 +13,8 @@ export default function ChatArea() {
     dms,
     selectedChannelId,
     selectedDMId,
+    setChannelPanelOpen,
+    setMemberPanelOpen,
   } = useApp();
   const socket = useSocket();
   const location = useLocation();
@@ -45,7 +48,7 @@ export default function ChatArea() {
           if (active) setSendError(error.message);
         });
     } else {
-      if (!selectedChannelId) return () => { active = false; };
+      if (!selectedChannelId || activeChannel?.type === "voice") return () => { active = false; };
       get(`/channels/${selectedChannelId}/messages`)
         .then((list) => {
           if (active) setMessages(list);
@@ -55,7 +58,7 @@ export default function ChatArea() {
         });
     }
     return () => { active = false; };
-  }, [isDM, selectedChannelId, selectedDMId]);
+  }, [isDM, selectedChannelId, selectedDMId, activeChannel?.type]);
 
   // socket listeners
   useEffect(() => {
@@ -89,7 +92,9 @@ export default function ChatArea() {
     };
     const joinConversation = () => {
       if (isDM && selectedDMId) socket.emit("join_dm", selectedDMId);
-      if (!isDM && selectedChannelId) socket.emit("join_channel", selectedChannelId);
+      if (!isDM && selectedChannelId && activeChannel?.type === "text") {
+        socket.emit("join_channel", selectedChannelId);
+      }
     };
     socket.on("new_message", handleNewMessage);
     socket.on("new_dm_message", handleNewDMMessage);
@@ -104,7 +109,7 @@ export default function ChatArea() {
       socket.off("typing", handleTypingEvent);
       socket.off("connect", joinConversation);
     };
-  }, [socket, isDM, selectedChannelId, selectedDMId, user]);
+  }, [socket, isDM, selectedChannelId, selectedDMId, activeChannel?.type, user]);
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -127,6 +132,7 @@ export default function ChatArea() {
         if (result?.error) throw new Error(result.error);
       } else {
         if (!selectedChannelId) throw new Error("Select a channel before sending a message");
+        if (activeChannel?.type !== "text") throw new Error("Select a text channel before sending a message");
         const result = await socket.timeout(5000).emitWithAck("send_message", {
           channelId: selectedChannelId,
           content: input,
@@ -151,7 +157,7 @@ export default function ChatArea() {
   }
 
   function handleTyping() {
-    if (!isDM && selectedChannelId && socket) {
+    if (!isDM && selectedChannelId && activeChannel?.type === "text" && socket) {
       socket.emit("typing", {
         channelId: selectedChannelId,
       });
@@ -188,20 +194,10 @@ export default function ChatArea() {
               <div className="text-xs text-slate-400">Pick a text channel to start sending messages.</div>
             </div>
           </div>
-          {channels.length > 0 && (
-            <select
-              aria-label="Choose a channel"
-              className="input max-w-40 text-sm md:hidden"
-              value=""
-              onChange={(event) => {
-                setSelectedChannelId(event.target.value);
-                socket.emit("join_channel", event.target.value);
-              }}
-            >
-              <option value="">Choose channel</option>
-              {channels.map((channel) => <option key={channel.id} value={channel.id}># {channel.name}</option>)}
-            </select>
-          )}
+          <div className="ml-auto flex gap-2 md:hidden">
+            <button type="button" className="rounded-lg px-3 py-2 text-xs font-medium text-slate-300 hover:bg-slate-800" onClick={() => setChannelPanelOpen(true)}>Channels</button>
+            <button type="button" className="rounded-lg px-3 py-2 text-xs font-medium text-slate-300 hover:bg-slate-800" onClick={() => setMemberPanelOpen(true)}>Members</button>
+          </div>
         </header>
         <div className="flex-1 flex items-center justify-center p-8 text-slate-500 text-sm">
           <span className="md:hidden">Choose a channel from the menu above.</span>
@@ -209,6 +205,10 @@ export default function ChatArea() {
         </div>
       </div>
     );
+  }
+
+  if (!isDM && activeChannel?.type === "voice") {
+    return <VoiceChannel channel={activeChannel} onOpenChannels={() => setChannelPanelOpen(true)} onOpenMembers={() => setMemberPanelOpen(true)} />;
   }
 
   const title = isDM ? "Direct Message" : activeChannel?.name || "Channel";
@@ -227,18 +227,15 @@ export default function ChatArea() {
             </div>
           </div>
         </div>
-        {!isDM && channels.length > 0 && (
-          <select
-            aria-label="Choose a channel"
-            className="input max-w-40 text-sm md:hidden"
-            value={selectedChannelId || ""}
-            onChange={(event) => {
-              setSelectedChannelId(event.target.value);
-              socket.emit("join_channel", event.target.value);
-            }}
-          >
-            {channels.map((channel) => <option key={channel.id} value={channel.id}># {channel.name}</option>)}
-          </select>
+        {!isDM && (
+          <div className="ml-auto flex items-center gap-2 md:hidden">
+            <button type="button" className="rounded-lg px-3 py-2 text-xs font-medium text-slate-300 hover:bg-slate-800" onClick={() => setChannelPanelOpen(true)}>
+              Channels
+            </button>
+            <button type="button" className="rounded-lg px-3 py-2 text-xs font-medium text-slate-300 hover:bg-slate-800" onClick={() => setMemberPanelOpen(true)}>
+              Members
+            </button>
+          </div>
         )}
       </header>
 

@@ -7,6 +7,7 @@ export function AppProvider({ children }) {
   const [user, setUser] = useState(null);
   const [servers, setServers] = useState([]);
   const [channels, setChannels] = useState([]);
+  const [categories, setCategories] = useState([]);
   const [dms, setDms] = useState([]);
   const [selectedChannelId, setSelectedChannelId] = useState(null);
   const [selectedDMId, setSelectedDMId] = useState(null);
@@ -17,6 +18,8 @@ export function AppProvider({ children }) {
   const [dataError, setDataError] = useState("");
   const [navigateFn, setNavigateFn] = useState(null);
   const [profileUserId, setProfileUserId] = useState(null);
+  const [channelPanelOpen, setChannelPanelOpen] = useState(false);
+  const [memberPanelOpen, setMemberPanelOpen] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -45,6 +48,7 @@ export function AppProvider({ children }) {
     if (!user) {
       setServers([]);
       setChannels([]);
+      setCategories([]);
       setDms([]);
       setSelectedChannelId(null);
       setSelectedDMId(null);
@@ -91,6 +95,8 @@ export function AppProvider({ children }) {
   async function logout() {
     await post("/auth/logout");
     setUser(null);
+    setChannelPanelOpen(false);
+    setMemberPanelOpen(false);
   }
 
   async function updateProfile(profile) {
@@ -135,16 +141,51 @@ export function AppProvider({ children }) {
     const server = await post("/servers", { name, description });
     setServers((previous) => [...previous, server]);
     setCreateServerOpen(false);
+    setChannelPanelOpen(false);
+    setMemberPanelOpen(false);
     go(`/servers/${server.id}`);
     return server;
   }
 
-  async function handleCreateChannel(serverId, { name, topic }) {
-    const channel = await post(`/servers/${serverId}/channels`, { name, topic });
+  async function handleCreateChannel(serverId, { name, topic, type, categoryId }) {
+    const channel = await post(`/servers/${serverId}/channels`, { name, topic, type, categoryId });
     setChannels((previous) => [...previous, channel]);
     setSelectedChannelId(channel.id);
+    setChannelPanelOpen(false);
     go(`/servers/${serverId}`);
     return channel;
+  }
+
+  async function updateChannel(serverId, channelId, details) {
+    const channel = await patch(`/servers/${serverId}/channels/${channelId}`, details);
+    setChannels((previous) => previous.map((item) => item.id === channel.id ? channel : item));
+    return channel;
+  }
+
+  async function deleteChannel(serverId, channelId) {
+    await del(`/servers/${serverId}/channels/${channelId}`);
+    setChannels((previous) => previous.filter((item) => item.id !== channelId));
+    setSelectedChannelId((current) => current === channelId ? null : current);
+  }
+
+  async function createCategory(serverId, name) {
+    const category = await post(`/servers/${serverId}/categories`, { name });
+    setCategories((previous) => [...previous, category]);
+    return category;
+  }
+
+  async function updateCategory(serverId, categoryId, name) {
+    const category = await patch(`/servers/${serverId}/categories/${categoryId}`, { name });
+    setCategories((previous) => previous.map((item) => item.id === category.id ? category : item));
+    return category;
+  }
+
+  async function deleteCategory(serverId, categoryId) {
+    await del(`/servers/${serverId}/categories/${categoryId}`);
+    setCategories((previous) => previous.filter((item) => item.id !== categoryId));
+    setChannels((previous) => previous.map((channel) => (
+      channel.categoryId === categoryId ? { ...channel, categoryId: null } : channel
+    )));
   }
 
   async function handleCreateDM(otherUserId) {
@@ -164,6 +205,8 @@ export function AppProvider({ children }) {
     await refreshData();
     setSelectedChannelId(null);
     setSelectedDMId(null);
+    setChannelPanelOpen(false);
+    setMemberPanelOpen(false);
     go(`/servers/${result.serverId}`);
     return result;
   }
@@ -192,6 +235,7 @@ export function AppProvider({ children }) {
     user,
     servers,
     channels,
+    categories,
     dms,
     selectedChannelId,
     setSelectedChannelId,
@@ -202,10 +246,15 @@ export function AppProvider({ children }) {
     dataError,
     profileUserId,
     setProfileUserId,
+    channelPanelOpen,
+    setChannelPanelOpen,
+    memberPanelOpen,
+    setMemberPanelOpen,
     createServerOpen,
     setCreateServerOpen,
     setNavigateFn,
     setChannels,
+    setCategories,
     setDms,
     login,
     register,
@@ -220,6 +269,11 @@ export function AppProvider({ children }) {
     refreshData,
     handleCreateServer,
     handleCreateChannel,
+    updateChannel,
+    deleteChannel,
+    createCategory,
+    updateCategory,
+    deleteCategory,
     handleCreateDM,
     createInvite,
     joinInvite,
@@ -230,11 +284,15 @@ export function AppProvider({ children }) {
     selectServer: (id) => {
       setSelectedChannelId(null);
       setSelectedDMId(null);
+      setChannelPanelOpen(false);
+      setMemberPanelOpen(false);
       go(`/servers/${id}`);
     },
     selectDM: (id) => {
       setSelectedChannelId(null);
       setSelectedDMId(id);
+      setChannelPanelOpen(false);
+      setMemberPanelOpen(false);
       go(`/dm/${id}`);
     },
   };
