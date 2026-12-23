@@ -1,4 +1,4 @@
-import { useState } from "react";
+import React from "react";
 
 export class ErrorBoundary extends React.Component {
   state = { hasError: false, error: null, errorInfo: null };
